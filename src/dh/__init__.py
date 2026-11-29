@@ -99,13 +99,10 @@ from .fileutils import (
     walker,
     walkfiles,
     worker,
-    write_txt_file,
+    write_text_file,
 )
 from .isbinary import is_binary
 from .jobutils import (
-    EXECUTOR_METHODS,
-    STAR_METHODS,
-    UNPICKLED_METHODS,
     Method,
     MethodUnavailableError,
     MpfError,
@@ -116,7 +113,6 @@ from .jobutils import (
     values,
 )
 
-# DEFAULT_CHUNKSIZE, DEFAULT_EXECUTOR_CHUNKSIZE, PoolMethod, mpf, mpf_iter
 from .utils import WORD_PATTERN, get_sha256, has_doc, is_valid_url, slugify, tokenize_text
 
 
@@ -177,7 +173,7 @@ __all__: list[str] = [
     "walker",
     "walkfiles",
     "worker",
-    "write_txt_file",
+    "write_text_file",
 ]
 __all__ += [
     "ARCHIVE_EXT",
@@ -222,9 +218,6 @@ __all__ += [
     "rgb_to_ansi256",
 ]
 __all__ += [
-    "EXECUTOR_METHODS",
-    "STAR_METHODS",
-    "UNPICKLED_METHODS",
     "Method",
     "MethodUnavailableError",
     "MpfError",
@@ -257,6 +250,7 @@ __all__ += [
     "tokenize_text",
 ]
 from .textutils import (
+    contains_asian,
     count_words,
     is_real_text,
     levenshtein,
@@ -268,6 +262,7 @@ from .textutils import (
 
 
 __all__ += [
+    "contains_asian",
     "count_words",
     "is_real_text",
     "levenshtein",

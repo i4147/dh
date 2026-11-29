@@ -13,6 +13,7 @@ __all__: list[str] = [
     "to_camel",
     "to_snake",
     "word_frequencies",
+    "contains_asian",
 ]
 # Unicode letters and numbers, excluding underscores. Internal apostrophes keep
 # contractions together; other punctuation and whitespace separate words.
@@ -153,3 +154,16 @@ def is_real_text(text: str, *, allow_digits: bool = False, min_letters: int = 1)
         if count >= min_letters:
             return True
     return False
+
+
+TARGET_SCRIPTS = re.compile(
+    r"[\u0400-\u052F\u2DE0-\u2DFF\uA640-\uA69F\u1C80-\u1C8F"  # Cyrillic
+    r"\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF"  # Chinese Han
+    r"\u3040-\u30FF\u31F0-\u31FF"  # Japanese kana
+    r"\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F"  # Korean Hangul
+    r"\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]"  # Arabic, including Persian
+)
+
+
+def contains_asian(text: str) -> bool:
+    return bool(TARGET_SCRIPTS.search(text))

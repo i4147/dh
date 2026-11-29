@@ -1,6 +1,5 @@
-"""Typed task execution across thread, process, and optional backends."""
-
 from __future__ import annotations
+
 from collections.abc import Callable, Iterable, Iterator, Sequence
 import concurrent.futures as cf
 import contextlib
@@ -14,7 +13,6 @@ import os
 import pickle
 import queue
 import signal
-import time
 import traceback
 from typing import TYPE_CHECKING, Any, Generator, Generic, Literal, Protocol, TypeAlias, TypeVar, cast
 
@@ -23,6 +21,7 @@ from loguru import logger
 
 if TYPE_CHECKING:
     from multiprocessing.pool import Pool as MpPool
+
 __all__: list[str] = [
     "Method",
     "MethodUnavailableError",
@@ -33,13 +32,14 @@ __all__: list[str] = [
     "mpf",
     "values",
 ]
+
 T = TypeVar("T")
 R = TypeVar("R")
 ProgressKind: TypeAlias = Literal["tqdm", "rich"]
 StartMethod: TypeAlias = Literal["fork", "forkserver", "spawn"]
 ErrorMode: TypeAlias = Literal["collect", "raise"]
 Packed: TypeAlias = tuple[int, Any]
-Chunk: TypeAlias = Sequence[Packed]
+Chunk: TypeAlias = list[Packed]
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,12 +148,25 @@ def _failed(chunk: Chunk, exc: BaseException) -> list[AnyOutcome]:
 
 
 def _ignore_sigint() -> None:
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    with contextlib.suppress(ValueError):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def _is_termux() -> bool:
+    return "TERMUX_VERSION" in os.environ or os.path.isdir("/data/data/com.termux/files/usr")
 
 
 def _cpu_count() -> int:
     counter = getattr(os, "process_cpu_count", os.cpu_count)
-    return counter() or 1
+    return max(1, counter() or 1)
+
+
+def _resolve_mp_context(mp_context: StartMethod | None) -> Any:
+    if mp_context is not None:
+        return mp.get_context(mp_context)
+    if os.name == "posix" and "fork" in mp.get_all_start_methods():
+        return mp.get_context("fork")
+    return mp.get_context()
 
 
 def _resolve_workers(method: Method, requested: int | None, total: int) -> int:
@@ -163,7 +176,12 @@ def _resolve_workers(method: Method, requested: int | None, total: int) -> int:
             raise ValueError(msg)
         return min(requested, total)
     cpus = _cpu_count()
-    default = min(32, cpus + 4) if method is Method.THREAD else cpus
+    if method is Method.THREAD:
+        cap = 16 if _is_termux() else 32
+        default = min(cap, cpus * 2 + 2)
+    else:
+        cap = 6 if _is_termux() else 8
+        default = min(cap, cpus)
     return max(1, min(default, total))
 
 
@@ -175,7 +193,47 @@ def _resolve_chunksize(method: Method, requested: int | None, total: int, worker
         return requested
     if method in {Method.THREAD, Method.APPLY_ASYNC}:
         return 1
-    return max(1, min(64, math.ceil(total / (workers * 4))))
+    max_chunk = 32 if _is_termux() else 64
+    return max(1, min(max_chunk, math.ceil(total / max(1, workers * 4))))
+
+
+def _resolve_max_in_flight(
+    requested: int | None,
+    workers: int,
+    chunksize: int,
+    total: int,
+) -> int:
+    if requested is not None:
+        if requested < 1:
+            msg = "max_in_flight must be >= 1"
+            raise ValueError(msg)
+        return min(requested, total)
+    default_cap = max(workers * 2, workers * chunksize * 2)
+    termux_cap = max(workers * 3, 24)
+    return min(total, default_cap, termux_cap) if _is_termux() else min(total, default_cap)
+
+
+def _iter_chunks(packed: Iterable[Packed], chunksize: int) -> Iterator[Chunk]:
+    chunk: Chunk = []
+    for entry in packed:
+        chunk.append(entry)
+        if len(chunk) >= chunksize:
+            yield chunk
+            chunk = []
+    if chunk:
+        yield chunk
+
+
+def _iter_windowed(packed: Iterable[Packed], window_size: int) -> Iterator[list[Packed]]:
+    step = max(1, window_size)
+    window: list[Packed] = []
+    for entry in packed:
+        window.append(entry)
+        if len(window) >= step:
+            yield window
+            window = []
+    if window:
+        yield window
 
 
 def _check_available(method: Method) -> None:
@@ -198,28 +256,39 @@ def _check_picklable(task: _Task, method: Method) -> None:
         raise TypeError(msg) from exc
 
 
-def _check_star_items(items: Sequence[Any]) -> None:
+def _check_star_items(items: Iterable[Any]) -> None:
     for position, item in enumerate(items):
         if not isinstance(item, tuple | list):
             msg = f"starmap methods need tuple/list items, got {type(item).__name__} at position {position}"
             raise TypeError(msg)
 
 
-def _run_joblib(task: _Task, packed: Sequence[Packed], workers: int, backend: str | None) -> Iterator[AnyOutcome]:
+def _run_joblib(
+    task: _Task,
+    packed: Iterable[Packed],
+    workers: int,
+    backend: str | None,
+    max_in_flight: int,
+) -> Iterator[AnyOutcome]:
     from joblib import Parallel, delayed
 
-    with Parallel(n_jobs=workers, backend=backend, return_as="generator_unordered") as parallel:
-        yield from parallel(delayed(task)(item) for item in packed)
+    effective_backend = backend or ("threading" if _is_termux() and backend is None else None)
+    with Parallel(n_jobs=workers, backend=effective_backend, return_as="generator_unordered") as parallel:
+        for window in _iter_windowed(packed, max_in_flight):
+            yield from parallel(delayed(task)(item) for item in window)
 
 
-def _make_executor(method: Method, workers: int, mp_context: StartMethod | None) -> cf.Executor:
+def _make_executor(method: Method, workers: int, mp_ctx: Any, maxtasksperchild: int | None) -> cf.Executor:
     match method:
         case Method.PROCESS:
-            return cf.ProcessPoolExecutor(
-                max_workers=workers,
-                mp_context=mp.get_context(mp_context),
-                initializer=_ignore_sigint,
-            )
+            kwargs: dict[str, Any] = {
+                "max_workers": workers,
+                "mp_context": mp_ctx,
+                "initializer": _ignore_sigint,
+            }
+            if maxtasksperchild is not None:
+                kwargs["max_tasks_per_child"] = maxtasksperchild
+            return cf.ProcessPoolExecutor(**kwargs)
         case Method.THREAD:
             return cf.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="mpf")
         case Method.INTERPRETER:
@@ -240,23 +309,39 @@ def _abort_executor(executor: cf.Executor) -> None:
 def _run_executor(
     method: Method,
     task: _Task,
-    packed: Sequence[Packed],
+    packed: Iterable[Packed],
     workers: int,
     chunksize: int,
-    mp_context: StartMethod | None,
+    mp_ctx: Any,
+    max_in_flight: int,
+    maxtasksperchild: int | None,
 ) -> Iterator[AnyOutcome]:
-    executor = _make_executor(method, workers, mp_context)
+    executor = _make_executor(method, workers, mp_ctx, maxtasksperchild)
+    max_inflight_chunks = max(1, math.ceil(max_in_flight / max(1, chunksize)))
+    pending: dict[cf.Future[list[AnyOutcome]], Chunk] = {}
+    chunks = _iter_chunks(packed, chunksize)
+
     try:
-        futures = {
-            executor.submit(_run_chunk, task, chunk): chunk
-            for chunk in (packed[start : start + chunksize] for start in range(0, len(packed), chunksize))
-        }
-        for future in cf.as_completed(futures):
-            try:
-                outcomes = future.result()
-            except Exception as exc:
-                outcomes = _failed(futures[future], exc)
-            yield from outcomes
+        while True:
+            while len(pending) < max_inflight_chunks:
+                try:
+                    chunk = next(chunks)
+                except StopIteration:
+                    break
+                fut = executor.submit(_run_chunk, task, chunk)
+                pending[fut] = chunk
+
+            if not pending:
+                break
+
+            done, _ = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
+            for fut in done:
+                chunk = pending.pop(fut)
+                try:
+                    outcomes = fut.result()
+                except Exception as exc:
+                    outcomes = _failed(chunk, exc)
+                yield from outcomes
     except BaseException:
         _abort_executor(executor)
         raise
@@ -268,37 +353,55 @@ def _on_apply_error(results: queue.SimpleQueue[AnyOutcome], index: int, item: An
     results.put(Outcome(index, item, error=f"{type(exc).__name__}: {exc}"))
 
 
-def _apply_async(pool: MpPool, task: _Task, packed: Sequence[Packed]) -> Iterator[AnyOutcome]:
+def _apply_async(
+    pool: MpPool,
+    task: _Task,
+    packed: Iterable[Packed],
+    max_in_flight: int,
+) -> Iterator[AnyOutcome]:
     results: queue.SimpleQueue[AnyOutcome] = queue.SimpleQueue()
+    inflight = 0
     for index, item in packed:
+        while inflight >= max_in_flight:
+            yield results.get()
+            inflight -= 1
         pool.apply_async(
             task.run,
             (index, item),
             callback=results.put,
             error_callback=partial(_on_apply_error, results, index, item),
         )
-    for _ in range(len(packed)):
+        inflight += 1
+    while inflight > 0:
         yield results.get()
+        inflight -= 1
 
 
 def _dispatch_pool(
-    pool: MpPool, method: Method, task: _Task, packed: Sequence[Packed], chunksize: int
+    pool: MpPool,
+    method: Method,
+    task: _Task,
+    packed: Iterable[Packed],
+    chunksize: int,
+    max_in_flight: int,
 ) -> Iterator[AnyOutcome]:
     match method:
         case Method.MAP:
-            yield from pool.map(task, packed, chunksize)
+            yield from pool.map(task, list(packed), chunksize)
         case Method.IMAP:
-            yield from pool.imap(task, packed, chunksize)
+            for window in _iter_windowed(packed, max_in_flight):
+                yield from pool.imap(task, window, chunksize)
         case Method.IMAP_UNORDERED:
-            yield from pool.imap_unordered(task, packed, chunksize)
+            for window in _iter_windowed(packed, max_in_flight):
+                yield from pool.imap_unordered(task, window, chunksize)
         case Method.STARMAP:
-            yield from pool.starmap(task.run, packed, chunksize)
+            yield from pool.starmap(task.run, list(packed), chunksize)
         case Method.MAP_ASYNC:
-            yield from pool.map_async(task, packed, chunksize).get()
+            yield from pool.map_async(task, list(packed), chunksize).get()
         case Method.STARMAP_ASYNC:
-            yield from pool.starmap_async(task.run, packed, chunksize).get()
+            yield from pool.starmap_async(task.run, list(packed), chunksize).get()
         case Method.APPLY_ASYNC:
-            yield from _apply_async(pool, task, packed)
+            yield from _apply_async(pool, task, packed, max_in_flight)
         case _:
             msg = f"not a pool method: {method}"
             raise AssertionError(msg)
@@ -307,14 +410,20 @@ def _dispatch_pool(
 def _run_pool(
     method: Method,
     task: _Task,
-    packed: Sequence[Packed],
+    packed: Iterable[Packed],
     workers: int,
     chunksize: int,
-    mp_context: StartMethod | None,
+    mp_ctx: Any,
+    max_in_flight: int,
+    maxtasksperchild: int | None,
 ) -> Iterator[AnyOutcome]:
-    pool = mp.get_context(mp_context).Pool(processes=workers, initializer=_ignore_sigint)
+    pool = mp_ctx.Pool(
+        processes=workers,
+        initializer=_ignore_sigint,
+        maxtasksperchild=maxtasksperchild,
+    )
     try:
-        yield from _dispatch_pool(pool, method, task, packed, chunksize)
+        yield from _dispatch_pool(pool, method, task, packed, chunksize, max_in_flight)
     except BaseException:
         pool.terminate()
         raise
@@ -327,19 +436,21 @@ def _run_pool(
 def _select_runner(
     method: Method,
     task: _Task,
-    packed: Sequence[Packed],
+    packed: Iterable[Packed],
     workers: int,
     chunksize: int,
-    mp_context: StartMethod | None,
+    mp_ctx: Any,
     backend: str | None,
+    max_in_flight: int,
+    maxtasksperchild: int | None,
 ) -> Generator[AnyOutcome, None, None]:
     if method is Method.JOBLIB:
-        yield from _run_joblib(task, packed, workers, backend)
+        yield from _run_joblib(task, packed, workers, backend, max_in_flight)
         return
     if method in EXECUTOR_METHODS:
-        yield from _run_executor(method, task, packed, workers, chunksize, mp_context)
+        yield from _run_executor(method, task, packed, workers, chunksize, mp_ctx, max_in_flight, maxtasksperchild)
         return
-    yield from _run_pool(method, task, packed, workers, chunksize, mp_context)
+    yield from _run_pool(method, task, packed, workers, chunksize, mp_ctx, max_in_flight, maxtasksperchild)
 
 
 class _Progress(Protocol):
@@ -356,7 +467,7 @@ class _NullProgress:
 
 
 class _TqdmProgress:
-    def __init__(self, total: int, description: str) -> None:
+    def __init__(self, total: int | None, description: str) -> None:
         from tqdm import tqdm
 
         self._bar = tqdm(total=total, desc=description, unit="item", dynamic_ncols=True)
@@ -369,25 +480,30 @@ class _TqdmProgress:
 
 
 class _RichProgress:
-    def __init__(self, total: int, description: str) -> None:
+    def __init__(self, total: int | None, description: str) -> None:
         from rich.console import Console
         from rich.progress import (
             BarColumn,
             MofNCompleteColumn,
             Progress,
+            SpinnerColumn,
             TextColumn,
             TimeElapsedColumn,
             TimeRemainingColumn,
         )
 
-        self._progress = Progress(
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            MofNCompleteColumn(),
-            TimeElapsedColumn(),
-            TimeRemainingColumn(),
-            console=Console(stderr=True),
+        columns = (
+            (SpinnerColumn(), TextColumn("[progress.description]{task.description}"), TimeElapsedColumn())
+            if total is None
+            else (
+                TextColumn("[progress.description]{task.description}"),
+                BarColumn(),
+                MofNCompleteColumn(),
+                TimeElapsedColumn(),
+                TimeRemainingColumn(),
+            )
         )
+        self._progress = Progress(*columns, console=Console(stderr=True))
         self._task = self._progress.add_task(description, total=total)
         self._progress.start()
 
@@ -398,7 +514,7 @@ class _RichProgress:
         self._progress.stop()
 
 
-def _make_progress(kind: ProgressKind | None, total: int, description: str) -> _Progress:
+def _make_progress(kind: ProgressKind | None, total: int | None, description: str) -> _Progress:
     if kind is None:
         return _NullProgress()
     try:
@@ -423,6 +539,8 @@ def mpf(
     *,
     workers: int | None = None,
     chunksize: int | None = None,
+    max_in_flight: int | None = None,
+    maxtasksperchild: int | None = None,
     progress: ProgressKind | None = None,
     ordered: bool = True,
     on_error: ErrorMode = "collect",
@@ -438,24 +556,66 @@ def mpf(
     if on_error not in ("collect", "raise"):
         msg = f"on_error must be 'collect' or 'raise', got {on_error!r}"
         raise ValueError(msg)
-    work = list(items)
-    total = len(work)
-    if total == 0:
-        return []
+    if maxtasksperchild is not None and maxtasksperchild < 1:
+        msg = "maxtasksperchild must be >= 1"
+        raise ValueError(msg)
+
     _check_available(chosen)
-    if chosen in STAR_METHODS:
-        _check_star_items(work)
+    mp_ctx = _resolve_mp_context(mp_context)
+
+    if isinstance(items, Sequence):
+        total: int | None = len(items)
+        if total == 0:
+            return []
+        if chosen in STAR_METHODS:
+            _check_star_items(items)
+        packed_iter: Iterator[Packed] = enumerate(items)
+        items_by_index: dict[int, Any] | None = None
+    else:
+        materialized = list(items)
+        total = len(materialized)
+        if total == 0:
+            return []
+        if chosen in STAR_METHODS:
+            _check_star_items(materialized)
+        packed_iter = enumerate(materialized)
+        items_by_index = None
+
     task = _Task(func, chosen in STAR_METHODS)
     if chosen not in UNPICKLED_METHODS:
         _check_picklable(task, chosen)
+
     count = _resolve_workers(chosen, workers, total)
     size = _resolve_chunksize(chosen, chunksize, total, count)
-    packed: list[Packed] = list(enumerate(work))
-    logger.debug("mpf start: method={} workers={} chunksize={} items={}", chosen.value, count, size, total)
+    inflight_limit = _resolve_max_in_flight(max_in_flight, count, size, total)
+
+    if isinstance(items, Sequence) and not ordered:
+        items_by_index = dict(enumerate(items))
+
+    logger.debug(
+        "mpf start: method={} workers={} chunksize={} max_in_flight={} items={} ctx={}",
+        chosen.value,
+        count,
+        size,
+        inflight_limit,
+        total,
+        getattr(mp_ctx, "get_start_method", lambda: "default")(),
+    )
+
     seen: dict[int, AnyOutcome] = {}
-    started = time.perf_counter()
     bar = _make_progress(progress, total, description)
-    runner = _select_runner(chosen, task, packed, count, size, mp_context, backend)
+    runner = _select_runner(
+        chosen,
+        task,
+        packed_iter,
+        count,
+        size,
+        mp_ctx,
+        backend,
+        inflight_limit,
+        maxtasksperchild,
+    )
+
     try:
         with contextlib.closing(runner):
             for outcome in runner:
@@ -475,21 +635,17 @@ def mpf(
         if on_error == "raise":
             msg = f"{chosen.value} aborted: {exc}"
             raise MpfError(msg) from exc
-        for index, item in packed:
-            if index not in seen:
-                seen[index] = Outcome(index, item, error=f"not completed: {type(exc).__name__}: {exc}")
+        for idx in range(total):
+            if idx not in seen:
+                src_item = items[idx] if isinstance(items, Sequence) else (items_by_index or {}).get(idx)
+                seen[idx] = Outcome(idx, src_item, error=f"not completed: {type(exc).__name__}: {exc}")
                 bar.advance()
     finally:
         bar.close()
-    results = sorted(seen.values(), key=lambda outcome: outcome.index) if ordered else list(seen.values())
-    failed = sum(1 for outcome in results if not outcome.ok)
-    logger.info(
-        "mpf done: method={} ok={} failed={} elapsed={:.2f}s workers={} chunksize={}",
-        chosen.value,
-        total - failed,
-        failed,
-        time.perf_counter() - started,
-        count,
-        size,
-    )
+
+    results = [seen[i] for i in range(total) if i in seen] if ordered else list(seen.values())
+    if ordered and len(results) < total:
+        known = {o.index for o in results}
+        results.extend(o for idx, o in sorted(seen.items()) if idx not in known)
+
     return cast("list[Outcome[T, R]]", results)

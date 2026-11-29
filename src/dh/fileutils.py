@@ -414,7 +414,7 @@ def read_lines(path: str | Path, ke: bool = True) -> list[str]:
         return []
 
 
-def write_txt_file(path: str | Path, data: str, overwrite: bool = False) -> bool:
+def write_text_file(path: str | Path, data: str, overwrite: bool = False) -> bool:
     """Write UTF-8 text, refusing existing paths unless overwrite is enabled."""
     if not isinstance(data, str):
         return False

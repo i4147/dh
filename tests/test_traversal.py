@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import dh
 from dh import fileutils
+from typing import NoReturn
 
 
 @pytest.fixture
@@ -85,7 +86,7 @@ def test_scandir_prunes_before_descent(tree: Path, monkeypatch: pytest.MonkeyPat
 def test_walker_errors_propagate(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import os
 
-    def denied(path: Path):
+    def denied(path: Path) -> NoReturn:
         raise PermissionError(path)
 
     monkeypatch.setattr(os, "scandir", denied)

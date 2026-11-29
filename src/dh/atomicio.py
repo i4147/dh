@@ -1,27 +1,38 @@
+"""Atomic file replacement and serialization helpers (Python 3.11+).
+
+Replacement is atomic, not a transaction across a target and its backup. Use
+``lock_path`` with all cooperating writers for serialized read-modify-write.
+Use trusted directories: these helpers are not a sandbox for untrusted paths.
+"""
+
 from __future__ import annotations
+
 import bz2
 import codecs
 import contextlib
 import csv
 import dataclasses
-from dataclasses import dataclass, field
+import errno
 import gzip
+import importlib
 import io
 import json
+import logging
 import lzma
 import os
-from pathlib import Path
 import pickle
 import secrets
 import shutil
+import stat
+import sys
+import tempfile
 import time
-from typing import TYPE_CHECKING, Any, Callable, ContextManager, Literal, Self
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType, TracebackType
+from typing import Any, BinaryIO, Literal, Self, cast
 
-
-if TYPE_CHECKING:
-    import logging
-
-    pass
 __all__: list[str] = [
     "DEFAULT_OPTIONS",
     "Options",
@@ -36,9 +47,21 @@ __all__: list[str] = [
     "atomic_write_toml",
     "atomic_write_yaml",
 ]
-_RAW_TYPES: tuple[type, ...] = (bytes, bytearray, memoryview)
-_FORMATS: tuple[str, ...] = ("json", "yaml", "toml", "pickle", "csv", "text", "bytes", "msgpack")
-_COMPRESSIONS: tuple[str, str, str, str] = ("gzip", "bz2", "lzma", "zstd")
+
+PathLike = str | os.PathLike[str]
+Format = Literal["json", "yaml", "toml", "pickle", "csv", "text", "bytes", "msgpack"]
+Compression = Literal["gzip", "bz2", "lzma", "zstd"]
+Sync = Literal["fsync", "fdatasync", "none"]
+_RAW_TYPES: tuple[Any, ...] = (bytes, bytearray, memoryview)
+_IN_PLACE_ERRNOS = frozenset((
+    errno.EACCES,
+    errno.EPERM,
+    errno.EXDEV,
+    errno.ENOTSUP,
+    errno.EOPNOTSUPP,
+    errno.ENOSYS,
+    errno.EROFS,
+))
 
 
 class _Unset:
@@ -48,11 +71,22 @@ class _Unset:
         return "<UNSET>"
 
 
-_UNSET: Any = _Unset()
+_UNSET = _Unset()
 
 
 @dataclass(frozen=True)
 class Options:
+    """Write settings. Explicit ``mode`` and ``mode_from`` override ``preserve_mode``.
+
+    ``preserve_times`` copies both access and modification times. ``fallback``
+    restages in the target directory on a cross-device replacement failure.
+    Independently, ``in_place_fallback`` opts into a non-atomic write on selected
+    filesystem errors, for example on restricted Android shared storage.
+    With a backup, ``rollback_on_fallback_error`` attempts best-effort restore.
+    ``verify`` checks staged bytes before publication, or the final bytes after
+    an in-place write. Directory syncing is best-effort.
+    """
+
     encoding: str = "utf-8"
     errors: str = "strict"
     newline: str | None = None
@@ -61,25 +95,25 @@ class Options:
     sort_keys: bool = False
     ensure_ascii: bool = False
     trailing_newline: bool = True
-    format: Literal["json", "yaml", "toml", "pickle", "csv", "text", "bytes", "msgpack"] | None = None
+    format: Format | None = None
     serializer: Callable[[Any], bytes] | None = None
     json_default: Callable[[Any], Any] | None = None
     json_kwargs: dict[str, Any] = field(default_factory=dict)
     bom: bool = False
-    compression: Literal["gzip", "bz2", "lzma", "zstd"] | None = None
+    compression: Compression | None = None
     compresslevel: int | None = None
     mode: int | None = None
-    mode_from: str | os.PathLike[str] | None = None
+    mode_from: PathLike | None = None
     preserve_times: bool = False
     dir_mode: int | None = None
-    backup: bool | str | os.PathLike[str] = False
+    backup: bool | PathLike = False
     backup_suffix: str = ".bak"
     reflink: bool = False
     mkdir: bool = True
     fsync: bool = True
     fsync_dir: bool = True
-    sync: Literal["fsync", "fdatasync", "none"] = "fsync"
-    tmp_dir: str | os.PathLike[str] | None = None
+    sync: Sync = "fsync"
+    tmp_dir: PathLike | None = None
     fallback: bool = True
     rollback_on_fallback_error: bool = True
     exclusive: bool = False
@@ -89,8 +123,8 @@ class Options:
     update: Callable[[bytes | None], Any] | None = None
     skip_unchanged: bool = False
     follow_symlinks: bool = True
-    lock: ContextManager[Any] | None = None
-    lock_path: str | os.PathLike[str] | None = None
+    lock: contextlib.AbstractContextManager[Any] | None = None
+    lock_path: PathLike | None = None
     lock_timeout: float | None = None
     validate: Callable[[Any], bool] | None = None
     pre_write_hook: Callable[[Any], Any] | None = None
@@ -99,16 +133,21 @@ class Options:
     dry_run: bool = False
     logger: logging.Logger | None = None
     on_error: Callable[[BaseException], None] | None = None
-    on_success: Callable[["WriteResult"], None] | None = None
+    on_success: Callable[[WriteResult], None] | None = None
     suppress_errors: bool = False
+    preserve_mode: bool = True
+    new_file_mode: int = 0o666  # Used when no mode is copied or set; subject to umask.
+    in_place_fallback: bool = False
 
 
 DEFAULT_OPTIONS = Options()
-_OPT_KEYS: frozenset[str] = frozenset(f.name for f in dataclasses.fields(Options))
+_OPT_KEYS = frozenset(f.name for f in dataclasses.fields(Options))
 
 
 @dataclass
 class WriteResult:
+    """Outcome of a write. ``tmp_path`` records the staging filename, not a live file."""
+
     path: Path
     bytes_written: int = 0
     written: bool = True
@@ -120,59 +159,64 @@ class WriteResult:
     format: str | None = None
     failed: bool = False
     error: BaseException | None = None
+    used_in_place_fallback: bool = False  # Also true for a failed fallback attempt.
 
     def __bool__(self) -> bool:
         return not self.failed
 
 
 class _PathLock:
-    def __init__(self, path: str | os.PathLike[str], timeout: float | None = None) -> None:
+    def __init__(self, path: PathLike, timeout: float | None = None) -> None:
         self.path = Path(path)
         self.timeout = timeout
-        self._fh: Any = None
+        self._fh: BinaryIO | None = None
 
     def __enter__(self) -> Self:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._fh = open(self.path, "a+b")
+        fh = open(self.path, "a+b")
         start = time.monotonic()
-        while True:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    msvcrt.locking(self._fh.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError:
-                if self.timeout is not None and (time.monotonic() - start) >= self.timeout:
-                    self._fh.close()
-                    self._fh = None
-                    msg = f"Could not acquire lock on {self.path!r} within {self.timeout}s"
-                    raise TimeoutError(msg) from None
-                time.sleep(0.05)
-
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
-        if self._fh is None:
-            return
         try:
-            if os.name == "nt":
-                import msvcrt
+            while True:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt
 
-                self._fh.seek(0)
-                msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
 
-                fcntl.flock(self._fh.fileno(), fcntl.LOCK_UN)
-        finally:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._fh = fh
+                    return self
+                except OSError as exc:
+                    if exc.errno not in (
+                        errno.EACCES,
+                        errno.EAGAIN,
+                        errno.EDEADLK,
+                        errno.EWOULDBLOCK,
+                    ):
+                        raise
+                    if self.timeout is not None and time.monotonic() - start >= self.timeout:
+                        raise TimeoutError(f"Could not acquire lock on {self.path!s} within {self.timeout}s") from exc
+                    time.sleep(0.05)
+        except BaseException:
+            fh.close()
+            raise
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if self._fh is not None:
+            # Closing the descriptor releases the OS lock.
             self._fh.close()
             self._fh = None
 
 
-def _resolve_lock(opts: Options) -> ContextManager[Any]:
+def _resolve_lock(opts: Options) -> contextlib.AbstractContextManager[Any]:
     if opts.lock is not None:
         return opts.lock
     if opts.lock_path is not None:
@@ -180,172 +224,147 @@ def _resolve_lock(opts: Options) -> ContextManager[Any]:
     return contextlib.nullcontext()
 
 
-def _json_default(o: Any) -> Any:
-    if dataclasses.is_dataclass(o) and not isinstance(o, type):
-        return dataclasses.asdict(o)
-    if isinstance(o, (set, frozenset)):
-        return list(o)
-    if isinstance(o, os.PathLike):
-        return os.fspath(o)
-    if hasattr(o, "isoformat"):
-        return o.isoformat()
-    msg = f"Cannot serialize {type(o).__name__}"
-    raise TypeError(msg)
+def _optional_module(name: str, package: str, feature: str) -> ModuleType:
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as exc:
+        if exc.name != name:
+            raise
+        raise ImportError(f"{feature} requires the `{package}` package") from exc
 
 
-def _make_json_default(user_default: Callable[[Any], Any] | None) -> Callable[[Any], Any]:
+def _json_default(obj: Any) -> Any:
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return dataclasses.asdict(obj)
+    if isinstance(obj, (set, frozenset)):
+        return list(obj)
+    if isinstance(obj, os.PathLike):
+        return os.fspath(obj)
+    isoformat = getattr(obj, "isoformat", None)
+    if callable(isoformat):
+        return isoformat()
+    raise TypeError(f"Cannot serialize {type(obj).__name__}")
+
+
+def _make_json_default(
+    user_default: Callable[[Any], Any] | None,
+) -> Callable[[Any], Any]:
     if user_default is None:
         return _json_default
 
-    def _composed(o: Any) -> Any:
+    def composed(obj: Any) -> Any:
         try:
-            return user_default(o)
+            return user_default(obj)
         except TypeError:
-            return _json_default(o)
+            return _json_default(obj)
 
-    return _composed
+    return composed
 
 
 def _is_encoding(name: str) -> bool:
     try:
         codecs.lookup(name)
-        return True
     except LookupError:
         return False
-
-
-def _is_sig_encoding(name: str) -> bool:
-    return name.lower().replace("_", "-").endswith("-sig")
+    return True
 
 
 def _encode(text: str, opts: Options) -> bytes:
-    enc = opts.encoding
-    if opts.bom and not _is_sig_encoding(enc):
-        try:
-            codecs.lookup(enc + "-sig")
-        except LookupError:
-            pass
-        else:
-            enc = enc + "-sig"
-    return text.encode(enc, opts.errors)
+    encoding = opts.encoding
+    if opts.bom and not encoding.lower().replace("_", "-").endswith("-sig"):
+        if _is_encoding(encoding + "-sig"):
+            encoding += "-sig"
+        elif codecs.lookup(encoding).name == "utf-8":
+            encoding = "utf-8-sig"
+    return text.encode(encoding, opts.errors)
 
 
-def _apply_newline(text: str, newline: str) -> str:
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    if newline != "\n":
-        text = text.replace("\n", newline)
-    return text
+def _apply_newline(text: str, newline: str | None) -> str:
+    if newline is None or newline == "":
+        return text
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", newline)
 
 
-def _serialize_via_format(data: Any, fmt: str, opts: Options) -> bytes:
+def _serialize_via_format(data: Any, fmt: Format, opts: Options) -> bytes:
     if fmt == "json":
-        text = json.dumps(
-            data,
-            indent=opts.indent,
-            sort_keys=opts.sort_keys,
-            ensure_ascii=opts.ensure_ascii,
-            default=_make_json_default(opts.json_default),
-            **opts.json_kwargs,
-        )
-        if opts.trailing_newline:
-            text += "\n"
-        return _encode(text, opts)
+        # Let json_kwargs override defaults without passing duplicate keywords.
+        kwargs: dict[str, Any] = {
+            "indent": opts.indent,
+            "sort_keys": opts.sort_keys,
+            "ensure_ascii": opts.ensure_ascii,
+            "default": _make_json_default(opts.json_default),
+        }
+        kwargs.update(opts.json_kwargs)
+        text = json.dumps(data, **kwargs)
+        return _encode(text + "\n" if opts.trailing_newline else text, opts)
     if fmt == "yaml":
-        try:
-            import yaml
-        except ImportError as e:
-            msg = "format='yaml' requires the `PyYAML` package"
-            raise ImportError(msg) from e
+        yaml = _optional_module("yaml", "PyYAML", "format='yaml'")
         text = yaml.safe_dump(data, sort_keys=opts.sort_keys, allow_unicode=not opts.ensure_ascii)
         return _encode(text, opts)
     if fmt == "toml":
-        try:
-            import tomli_w
-        except ImportError as e:
-            msg = "format='toml' requires the `tomli_w` package"
-            raise ImportError(msg) from e
-        text = tomli_w.dumps(data)
-        return _encode(text, opts)
+        tomli_w = _optional_module("tomli_w", "tomli-w", "format='toml'")
+        return _encode(tomli_w.dumps(data), opts)
     if fmt == "pickle":
         return pickle.dumps(data)
     if fmt == "csv":
-        buf = io.StringIO()
-        csv.writer(buf).writerows(data)
-        text = buf.getvalue()
-        if opts.newline is not None:
-            text = _apply_newline(text, opts.newline)
-        return _encode(text, opts)
+        with io.StringIO(newline="") as buf:
+            csv.writer(buf).writerows(data)
+            text = buf.getvalue()
+        return _encode(_apply_newline(text, opts.newline), opts)
     if fmt == "msgpack":
-        try:
-            import msgpack
-        except ImportError as e:
-            msg = "format='msgpack' requires the `msgpack` package"
-            raise ImportError(msg) from e
-        return msgpack.packb(data, use_bin_type=True)
+        msgpack = _optional_module("msgpack", "msgpack", "format='msgpack'")
+        return cast(bytes, msgpack.packb(data, use_bin_type=True))
     if fmt == "text":
         if not isinstance(data, str):
-            msg = f"format='text' requires str, got {type(data).__name__}"
-            raise TypeError(msg)
+            raise TypeError(f"format='text' requires str, got {type(data).__name__}")
         text = data
         if opts.trailing_newline and not text.endswith(("\n", "\r")):
             text += "\n"
-        if opts.newline is not None:
-            text = _apply_newline(text, opts.newline)
-        return _encode(text, opts)
+        return _encode(_apply_newline(text, opts.newline), opts)
     if fmt == "bytes":
         if not isinstance(data, _RAW_TYPES):
-            msg = f"format='bytes' requires bytes-like, got {type(data).__name__}"
-            raise TypeError(msg)
+            raise TypeError(f"format='bytes' requires bytes-like, got {type(data).__name__}")
         return bytes(data)
-    msg = f"Unknown format: {fmt!r}"
-    raise ValueError(msg)
+    raise ValueError(f"Unknown format: {fmt!r}")
 
 
 def _serialize_inner(data: Any, opts: Options) -> bytes:
     if opts.serializer is not None:
         payload = opts.serializer(data)
         if not isinstance(payload, _RAW_TYPES):
-            msg = f"serializer must return bytes, got {type(payload).__name__}"
-            raise TypeError(msg)
+            raise TypeError(f"serializer must return bytes-like, got {type(payload).__name__}")
         return bytes(payload)
-    fmt = opts.format
-    if fmt is not None:
-        return _serialize_via_format(data, fmt, opts)
+    if opts.format is not None:
+        return _serialize_via_format(data, opts.format, opts)
     as_json = opts.as_json
     if as_json is None:
-        as_json = not isinstance(data, _RAW_TYPES + (str,))
+        as_json = not isinstance(data, (*_RAW_TYPES, str))
     if as_json:
         return _serialize_via_format(data, "json", opts)
     if isinstance(data, _RAW_TYPES):
         return bytes(data)
     if isinstance(data, str):
-        text = data
-        if opts.newline is not None:
-            text = _apply_newline(text, opts.newline)
-        return _encode(text, opts)
-    msg = f"Cannot write {type(data).__name__} as text; use as_json=True or format="
-    raise TypeError(msg)
+        return _encode(_apply_newline(data, opts.newline), opts)
+    raise TypeError(f"Cannot write {type(data).__name__} as text; use as_json=True or format=")
 
 
-def _compress(data: bytes, compression: str, level: int | None) -> bytes:
+def _compress(data: bytes, compression: Compression, level: int | None) -> bytes:
     if compression == "gzip":
-        return gzip.compress(data, compresslevel=level if level is not None else 9)
+        return gzip.compress(data, compresslevel=level if level is not None else 9, mtime=0)
     if compression == "bz2":
         return bz2.compress(data, compresslevel=level if level is not None else 9)
     if compression == "lzma":
         return lzma.compress(data, preset=level)
     if compression == "zstd":
-        try:
-            import zstandard
-        except ImportError as e:
-            msg = "compression='zstd' requires the `zstandard` package"
-            raise ImportError(msg) from e
-        return zstandard.ZstdCompressor(level=level if level is not None else 3).compress(data)
-    msg = f"Unknown compression: {compression!r}"
-    raise ValueError(msg)
+        zstd = _optional_module("zstandard", "zstandard", "compression='zstd'")
+        return cast(
+            bytes,
+            zstd.ZstdCompressor(level=level if level is not None else 3).compress(data),
+        )
+    raise ValueError(f"Unknown compression: {compression!r}")
 
 
-def _decompress(data: bytes, compression: str) -> bytes:
+def _decompress(data: bytes, compression: Compression) -> bytes:
     if compression == "gzip":
         return gzip.decompress(data)
     if compression == "bz2":
@@ -353,38 +372,32 @@ def _decompress(data: bytes, compression: str) -> bytes:
     if compression == "lzma":
         return lzma.decompress(data)
     if compression == "zstd":
-        try:
-            import zstandard
-        except ImportError as e:
-            msg = "compression='zstd' requires the `zstandard` package"
-            raise ImportError(msg) from e
-        return zstandard.ZstdDecompressor().decompress(data)
-    msg = f"Unknown compression: {compression!r}"
-    raise ValueError(msg)
+        zstd = _optional_module("zstandard", "zstandard", "compression='zstd'")
+        return cast(bytes, zstd.ZstdDecompressor().decompress(data))
+    raise ValueError(f"Unknown compression: {compression!r}")
 
 
 def _serialize(data: Any, opts: Options) -> bytes:
-    result = _serialize_inner(data, opts)
+    payload = _serialize_inner(data, opts)
     if opts.compression is not None:
-        result = _compress(result, opts.compression, opts.compresslevel)
-    return result
+        return _compress(payload, opts.compression, opts.compresslevel)
+    return payload
 
 
-def _do_sync(fd: int, sync: str) -> None:
+def _do_sync(fd: int, sync: Sync) -> None:
     if sync == "none":
         return
-    with contextlib.suppress(OSError):
-        if sync == "fdatasync" and hasattr(os, "fdatasync"):
-            os.fdatasync(fd)
-        else:
-            os.fsync(fd)
+    if sync == "fdatasync" and hasattr(os, "fdatasync"):
+        os.fdatasync(fd)
+    else:
+        os.fsync(fd)
 
 
 def _fsync_dir(directory: Path) -> None:
     if os.name != "posix":
         return
     with contextlib.suppress(OSError):
-        fd = os.open(directory, os.O_RDONLY)
+        fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
             os.fsync(fd)
         finally:
@@ -392,252 +405,396 @@ def _fsync_dir(directory: Path) -> None:
 
 
 def _reflink(src: Path, dst: Path) -> None:
-    if os.name != "posix":
-        msg = "reflink not supported on this platform"
-        raise OSError(msg)
+    if sys.platform != "linux":
+        raise OSError(errno.ENOTSUP, "Linux reflink not supported on this platform")
     import fcntl
 
-    FICLONE = 0x40049409
-    with open(src, "rb") as sf, open(dst, "wb") as df:
-        fcntl.ioctl(df.fileno(), FICLONE, sf.fileno())
+    ficlone = 0x40049409
+    with src.open("rb") as source, dst.open("wb") as destination:
+        fcntl.ioctl(destination.fileno(), ficlone, source.fileno())
+    shutil.copystat(src, dst)
 
 
-def _backup(src: Path, dst: Path, reflink: bool) -> None:
-    if reflink:
-        try:
-            _reflink(src, dst)
-            return
-        except OSError:
-            pass
+def _backup(src: Path, dst: Path, opts: Options) -> None:
+    if src.resolve() == dst.resolve():
+        raise shutil.SameFileError(f"Backup path refers to the target: {dst}")
     try:
-        shutil.copy2(src, dst)
-    except OSError:
-        shutil.copyfile(src, dst)
+        same = src.samefile(dst)
+    except FileNotFoundError:
+        same = False
+    if same:
+        raise shutil.SameFileError(f"Backup path refers to the target: {dst}")
+
+    fd, filename = tempfile.mkstemp(prefix=".atomicio-backup-", dir=dst.parent)
+    tmp = Path(filename)
+    try:
+        try:
+            if opts.reflink:
+                try:
+                    _reflink(src, tmp)
+                except OSError:
+                    shutil.copy2(src, tmp)
+            else:
+                shutil.copy2(src, tmp)
+            if opts.fsync:
+                _do_sync(fd, opts.sync)
+        finally:
+            os.close(fd)
+        os.replace(tmp, dst)
+        if opts.fsync and opts.fsync_dir and opts.sync != "none":
+            _fsync_dir(dst.parent)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
 
 
 def _retry_replace(tmp: Path, target: Path, opts: Options) -> None:
     attempts = max(1, opts.retry + 1)
-    last_exc: BaseException | None = None
-    for i in range(attempts):
+    for attempt in range(1, attempts + 1):
         try:
             if opts.exclusive:
-                try:
-                    os.link(tmp, target)
-                except FileExistsError:
-                    raise
-                except OSError:
-                    if target.exists():
-                        raise FileExistsError(str(target)) from None
-                    os.replace(tmp, target)
-                    return
-                else:
-                    os.unlink(tmp)
-                    return
-            os.replace(tmp, target)
+                # No unsafe check-then-replace fallback if hard links fail.
+                os.link(tmp, target)
+            else:
+                os.replace(tmp, target)
+        except OSError as exc:
+            if attempt == attempts or exc.errno in (errno.EEXIST, errno.EXDEV):
+                raise
+            time.sleep(opts.retry_delay * attempt)
+        else:
             return
-        except OSError as e:
-            last_exc = e
-            if i + 1 < attempts:
-                time.sleep(opts.retry_delay * (i + 1))
-    if last_exc is not None:
-        raise last_exc
 
 
-def _replace_atomically(target: Path, payload: bytes, opts: Options, *, exists: bool) -> Path:
+def _existing_file(target: Path, *, follow_symlinks: bool) -> os.stat_result | None:
+    try:
+        existing = target.stat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISREG(existing.st_mode):
+        return existing
+    if not follow_symlinks and target.is_symlink():
+        return None  # The link itself can be replaced without opening its referent.
+    if stat.S_ISDIR(existing.st_mode):
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), target)
+    raise OSError(errno.EINVAL, "Refusing to write to a non-regular file", target)
+
+
+def _replacement_mode(opts: Options, existing: os.stat_result | None) -> int | None:
+    if opts.mode is not None:
+        return opts.mode
+    if opts.mode_from is not None:
+        return stat.S_IMODE(Path(opts.mode_from).stat().st_mode)
+    if opts.preserve_mode and existing is not None:
+        return stat.S_IMODE(existing.st_mode)
+    return None
+
+
+def _replace_atomically(
+    target: Path,
+    payload: bytes,
+    opts: Options,
+    *,
+    existing: os.stat_result | None,
+    mode: int | None,
+) -> Path:
     parent = target.parent
     tmp_dir = Path(opts.tmp_dir) if opts.tmp_dir is not None else parent
-    tmp = tmp_dir / f".{target.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    fd = os.open(tmp, flags, 0o666)
+    # Fixed-length prefix also works for targets near the filename length limit.
+    tmp = tmp_dir / f".atomicio-{secrets.token_hex(16)}.tmp"
+    access = os.O_RDWR if opts.verify else os.O_WRONLY
+    flags = access | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(tmp, flags, 0o600 if mode is not None else opts.new_file_mode)
+    committed = False
     try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(payload)
-            f.flush()
+        with os.fdopen(fd, "w+b" if opts.verify else "wb") as file:
+            file.write(payload)
+            file.flush()
+            if opts.verify:
+                file.seek(0)
+                if file.read() != payload:
+                    raise OSError(
+                        errno.EIO,
+                        f"Verification failed: staged bytes differ for {target}",
+                    )
+            if mode is not None:
+                os.chmod(tmp, mode)
+            if opts.preserve_times and existing is not None:
+                os.utime(tmp, ns=(existing.st_atime_ns, existing.st_mtime_ns))
             if opts.fsync:
-                _do_sync(f.fileno(), opts.sync)
-        with contextlib.suppress(OSError, NotImplementedError):
-            if opts.mode is not None:
-                os.chmod(tmp, opts.mode)
-            elif opts.mode_from is not None and Path(opts.mode_from).exists():
-                shutil.copymode(opts.mode_from, tmp)
-            elif exists:
-                shutil.copymode(target, tmp)
-        if opts.preserve_times and exists:
+                _do_sync(file.fileno(), opts.sync)
+        try:
+            _retry_replace(tmp, target, opts)
+        except OSError as exc:
+            if not opts.fallback or exc.errno != errno.EXDEV or tmp_dir == parent:
+                raise
+            # Restage on the target filesystem without opening the destination.
+            replacement = _replace_atomically(
+                target,
+                payload,
+                dataclasses.replace(opts, tmp_dir=None),
+                existing=existing,
+                mode=mode,
+            )
+            committed = True
+            return replacement
+        committed = True
+    finally:
+        if committed or not opts.keep_tmp_on_error:
             with contextlib.suppress(OSError):
-                st = target.stat()
-                os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
-        _retry_replace(tmp, target, opts)
-    except BaseException:
-        if not opts.keep_tmp_on_error:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-        raise
-    if opts.fsync and opts.fsync_dir:
+                tmp.unlink(missing_ok=True)
+    if opts.fsync and opts.fsync_dir and opts.sync != "none":
         _fsync_dir(parent)
+        if tmp_dir != parent:
+            _fsync_dir(tmp_dir)
     return tmp
+
+
+def _write_in_place(
+    target: Path,
+    payload: bytes,
+    opts: Options,
+    *,
+    existing: os.stat_result | None,
+    mode: int | None,
+    backup_path: Path | None,
+) -> None:
+    """Write directly, without truncating before the opened inode is checked."""
+    if target.is_symlink():
+        raise OSError(errno.ELOOP, "In-place fallback refuses to replace a symlink", target)
+    access = os.O_RDWR if opts.verify else os.O_WRONLY
+    flags = access | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    if existing is None:
+        flags |= os.O_CREAT | os.O_EXCL
+    fd = os.open(target, flags, opts.new_file_mode)
+    with os.fdopen(fd, "r+b" if opts.verify else "wb") as file:
+        opened = os.fstat(file.fileno())
+        if not stat.S_ISREG(opened.st_mode):
+            raise OSError(errno.EINVAL, "In-place fallback requires a regular file", target)
+        if existing is not None and not os.path.samestat(opened, existing):
+            raise OSError(errno.EAGAIN, "Target changed before in-place fallback", target)
+        try:
+            file.write(payload)
+            file.flush()
+            file.truncate(len(payload))
+            if opts.verify:
+                file.seek(0)
+                if file.read() != payload:
+                    raise OSError(errno.EIO, "In-place verification failed", target)
+            # Leaving an existing inode in place already preserves its mode.
+            if mode is not None and (opts.mode is not None or opts.mode_from is not None):
+                os.chmod(target, mode)
+            if opts.preserve_times and existing is not None:
+                os.utime(target, ns=(existing.st_atime_ns, existing.st_mtime_ns))
+            if opts.fsync:
+                _do_sync(file.fileno(), opts.sync)
+        except OSError as exc:
+            if opts.rollback_on_fallback_error and backup_path is not None and existing is not None:
+                try:
+                    with backup_path.open("rb") as backup_file:
+                        file.seek(0)
+                        shutil.copyfileobj(backup_file, file)
+                        file.flush()
+                        file.truncate()
+                    if stat.S_IMODE(os.fstat(file.fileno()).st_mode) != stat.S_IMODE(existing.st_mode):
+                        os.chmod(target, stat.S_IMODE(existing.st_mode))
+                    if opts.preserve_times:
+                        os.utime(target, ns=(existing.st_atime_ns, existing.st_mtime_ns))
+                    if opts.fsync:
+                        _do_sync(file.fileno(), opts.sync)
+                except OSError as restore_error:
+                    exc.add_note(f"Could not restore {target} from {backup_path}: {restore_error}")
+            raise
+    if existing is None and opts.fsync and opts.fsync_dir and opts.sync != "none":
+        _fsync_dir(target.parent)
 
 
 def _resolve_options(opt: Any, kwargs: dict[str, Any]) -> Options:
     base = DEFAULT_OPTIONS
     overrides: dict[str, Any] = {}
-    if opt is not None:
-        if isinstance(opt, Options):
-            base = opt
-        elif isinstance(opt, bool):
-            overrides["backup"] = opt
-        elif isinstance(opt, int):
-            overrides["mode"] = opt
-        elif isinstance(opt, str):
-            if _is_encoding(opt):
-                overrides["encoding"] = opt
-            else:
-                overrides["mode_from"] = opt
-        elif isinstance(opt, os.PathLike):
-            overrides["mode_from"] = opt
-        elif hasattr(opt, "__enter__") and hasattr(opt, "__exit__"):
-            overrides["lock"] = opt
-        else:
-            msg = f"Unsupported opt value: {type(opt).__name__}"
-            raise TypeError(msg)
-    for k, v in kwargs.items():
-        if k not in _OPT_KEYS:
-            msg = f"Unknown option: {k!r}"
-            raise TypeError(msg)
-        overrides[k] = v
-    if not overrides:
-        return base
-    return dataclasses.replace(base, **overrides)
+    if isinstance(opt, Options):
+        base = opt
+    elif isinstance(opt, bool):
+        overrides["backup"] = opt
+    elif isinstance(opt, int):
+        overrides["mode"] = opt
+    elif isinstance(opt, str):
+        overrides["encoding" if _is_encoding(opt) else "mode_from"] = opt
+    elif isinstance(opt, os.PathLike):
+        overrides["mode_from"] = opt
+    elif hasattr(opt, "__enter__") and hasattr(opt, "__exit__"):
+        overrides["lock"] = opt
+    elif opt is not None:
+        raise TypeError(f"Unsupported opt value: {type(opt).__name__}")
+    for key, value in kwargs.items():
+        if key not in _OPT_KEYS:
+            raise TypeError(f"Unknown option: {key!r}")
+        overrides[key] = value
+    return dataclasses.replace(base, **overrides) if overrides else base
+
+
+def _notify_success(opts: Options, result: WriteResult, start: float) -> WriteResult:
+    result.elapsed = time.monotonic() - start
+    if opts.on_success is not None:
+        with contextlib.suppress(Exception):
+            opts.on_success(result)
+    return result
 
 
 def atomic_write(
-    path: str | os.PathLike[str],
+    path: PathLike,
     data: Any = _UNSET,
     opt: Any = None,
     *,
     update: Callable[[bytes | None], Any] | None = None,
     **kwargs: Any,
 ) -> WriteResult:
+    """Serialize data and publish it with an atomic replacement.
+
+    Pass ``update`` instead of data to compute new data from the old bytes.
+    By default symlinks are resolved before writing. With ``follow_symlinks=False``
+    the final directory entry is replaced, but metadata, backup, and update can
+    still use a regular-file referent. Use a separate, stable path for the lock.
+    ``in_place_fallback=True`` can leave partial content on failure; it is
+    disabled for exclusive writes and does not replace symlink entries.
+    """
     opts = _resolve_options(opt, kwargs)
     if update is not None:
         if opts.update is not None:
-            msg = "Specify `update=` either as kwarg or inside Options, not both"
-            raise TypeError(msg)
+            raise TypeError("Specify `update=` either as a kwarg or inside Options, not both")
         opts = dataclasses.replace(opts, update=update)
     if opts.update is not None:
         if data is not _UNSET:
-            msg = "Provide either `data` or `update=`, not both"
-            raise TypeError(msg)
+            raise TypeError("Provide either `data` or `update=`, not both")
     elif data is _UNSET:
-        msg_0 = "atomic_write() requires `data` or `update=`"
-        raise TypeError(msg_0)
+        raise TypeError("atomic_write() requires `data` or `update=`")
+
     target = Path(os.path.realpath(path)) if opts.follow_symlinks else Path(path)
     start = time.monotonic()
-    result = WriteResult(path=target, dry_run=opts.dry_run, format=opts.format)
+    result = WriteResult(path=target, written=False, dry_run=opts.dry_run, format=opts.format)
     try:
-        lock_cm = _resolve_lock(opts)
+        backup_path: Path | None = None
+        if opts.backup is True:
+            backup_path = target.with_name(target.name + opts.backup_suffix)
+        elif opts.backup is not False:
+            backup_path = Path(opts.backup)
+        if opts.lock is None and opts.lock_path is not None:
+            lock_path = Path(opts.lock_path).resolve()
+            if lock_path == target.resolve() or (backup_path is not None and lock_path == backup_path.resolve()):
+                raise ValueError("lock_path must be separate from the target and backup")
+        # A dry run does not create a lock file (or its parent).
+        lock_cm = _resolve_lock(opts) if not opts.dry_run or opts.lock is not None else contextlib.nullcontext()
         with lock_cm:
-            exists = target.is_file()
+            if opts.exclusive and not opts.dry_run:
+                # Fast failure only. The hard-link publish still enforces exclusivity.
+                try:
+                    target.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), target)
+            existing = _existing_file(target, follow_symlinks=opts.follow_symlinks)
             if opts.update is not None:
-                old = target.read_bytes() if exists else None
-                payload_data = opts.update(old)
+                payload_data = opts.update(target.read_bytes() if existing is not None else None)
             else:
                 payload_data = data
             if opts.pre_write_hook is not None:
                 payload_data = opts.pre_write_hook(payload_data)
             if opts.validate is not None and not opts.validate(payload_data):
-                msg = "validate() returned False; refusing to write"
-                raise ValueError(msg)
+                raise ValueError("validate() returned False; refusing to write")
             payload = _serialize(payload_data, opts)
             result.bytes_written = len(payload)
-            if opts.skip_unchanged and exists and not opts.dry_run:
+            if opts.dry_run:
+                return _notify_success(opts, result, start)
+            if opts.skip_unchanged and existing is not None and not target.is_symlink():
                 with contextlib.suppress(OSError):
                     if target.read_bytes() == payload:
-                        result.written = False
                         result.skipped = True
-                        result.elapsed = time.monotonic() - start
-                        if opts.on_success is not None:
-                            with contextlib.suppress(Exception):
-                                opts.on_success(result)
-                        return result
-            if opts.exclusive and exists and not opts.dry_run:
-                raise FileExistsError(str(target))
-            if opts.dry_run:
-                result.written = False
-                result.elapsed = time.monotonic() - start
-                if opts.on_success is not None:
-                    with contextlib.suppress(Exception):
-                        opts.on_success(result)
-                return result
+                        return _notify_success(opts, result, start)
+            mode = _replacement_mode(opts, existing)
             if opts.mkdir:
-                target.parent.mkdir(parents=True, exist_ok=True, mode=opts.dir_mode or 0o777)
-            if opts.backup and exists:
-                bak = target.with_name(target.name + opts.backup_suffix) if opts.backup is True else Path(opts.backup)
-                _backup(target, bak, opts.reflink)
-                result.backup_path = bak
+                target.parent.mkdir(
+                    parents=True,
+                    exist_ok=True,
+                    mode=opts.dir_mode if opts.dir_mode is not None else 0o777,
+                )
+            if backup_path is not None and existing is not None:
+                _backup(target, backup_path, opts)
+                result.backup_path = backup_path
             try:
-                result.tmp_path = _replace_atomically(target, payload, opts, exists=exists)
-            except OSError:
-                if not opts.fallback:
+                result.tmp_path = _replace_atomically(target, payload, opts, existing=existing, mode=mode)
+            except OSError as exc:
+                if not opts.in_place_fallback or opts.exclusive or exc.errno not in _IN_PLACE_ERRNOS:
                     raise
-                try:
-                    target.write_bytes(payload)
-                    if opts.mode is not None:
-                        with contextlib.suppress(OSError, NotImplementedError):
-                            os.chmod(target, opts.mode)
-                except OSError:
-                    if opts.rollback_on_fallback_error and result.backup_path is not None:
-                        with contextlib.suppress(OSError):
-                            shutil.copy2(result.backup_path, target)
-                    raise
-            if opts.verify:
-                written = target.read_bytes()
-                if written != payload:
-                    if result.backup_path is not None:
-                        with contextlib.suppress(OSError):
-                            shutil.copy2(result.backup_path, target)
-                    msg = f"Verification failed for {target}: written bytes differ"
-                    raise OSError(msg)
+                result.used_in_place_fallback = True
+                _write_in_place(
+                    target,
+                    payload,
+                    opts,
+                    existing=existing,
+                    mode=mode,
+                    backup_path=result.backup_path,
+                )
+            result.written = True
             if opts.post_write_hook is not None:
                 with contextlib.suppress(Exception):
                     opts.post_write_hook(target)
-            result.written = True
-            result.elapsed = time.monotonic() - start
-            if opts.on_success is not None:
-                with contextlib.suppress(Exception):
-                    opts.on_success(result)
+            _notify_success(opts, result, start)
             if opts.logger is not None:
                 opts.logger.debug("atomic_write: wrote %d bytes to %s", len(payload), target)
             return result
-    except OSError as e:
-        result.failed = True
-        result.error = e
-        result.elapsed = time.monotonic() - start
+    except BaseException as exc:
         if opts.on_error is not None:
             with contextlib.suppress(Exception):
-                opts.on_error(e)
-        if opts.logger is not None:
-            opts.logger.debug("atomic_write: OSError for %s: %s", target, e)
-        if opts.suppress_errors:
-            return result
+                opts.on_error(exc)
+        if isinstance(exc, OSError):
+            result.failed = True
+            result.error = exc
+            result.elapsed = time.monotonic() - start
+            if opts.logger is not None:
+                opts.logger.debug("atomic_write: OSError for %s: %s", target, exc)
+            if opts.suppress_errors:
+                return result
         raise
-    except BaseException as e:
-        if opts.on_error is not None:
-            with contextlib.suppress(Exception):
-                opts.on_error(e)
-        raise
+
+
+def _atomic_write(
+    target: Path,
+    content: str,
+    *,
+    preserve_mode: bool,
+    preserve_mtime: bool,
+) -> None:
+    """Compatibility helper: write exact UTF-8 text and return ``None``.
+
+    ``preserve_mtime`` preserves both atime and mtime, as in the caller's
+    original helper. The parent must exist. Replace the final path entry,
+    not a symlink's referent. New files default to owner-only permissions.
+    """
+    atomic_write_text(
+        target,
+        content,
+        trailing_newline=False,
+        newline="",
+        preserve_mode=preserve_mode,
+        preserve_times=preserve_mtime,
+        new_file_mode=0o600,
+        follow_symlinks=False,
+        mkdir=False,
+        fallback=False,
+        fsync=False,
+    )
 
 
 def atomic_read(
-    path: str | os.PathLike[str],
+    path: PathLike,
     *,
-    format: Literal["json", "yaml", "toml", "pickle", "csv", "text", "bytes", "msgpack"] | None = None,
-    compression: Literal["gzip", "bz2", "lzma", "zstd"] | None = None,
+    format: Format | None = None,
+    compression: Compression | None = None,
     encoding: str = "utf-8",
     errors: str = "strict",
     deserializer: Callable[[bytes], Any] | None = None,
 ) -> Any:
+    """Read and optionally deserialize a file. Only unpickle trusted data."""
     raw = Path(path).read_bytes()
     if compression is not None:
         raw = _decompress(raw, compression)
@@ -645,69 +802,59 @@ def atomic_read(
         return deserializer(raw)
     if format is None or format == "bytes":
         return raw
-    if format == "text":
-        return raw.decode(encoding, errors)
-    if format == "json":
-        return json.loads(raw.decode(encoding, errors))
-    if format == "yaml":
-        try:
-            import yaml
-        except ImportError as e:
-            msg = "format='yaml' requires the `PyYAML` package"
-            raise ImportError(msg) from e
-        return yaml.safe_load(raw.decode(encoding, errors))
-    if format == "toml":
-        try:
-            import tomllib
-        except ImportError:
-            import tomli as tomllib
-        return tomllib.loads(raw.decode(encoding, errors))
     if format == "pickle":
         return pickle.loads(raw)
     if format == "msgpack":
-        try:
-            import msgpack
-        except ImportError as e:
-            msg = "format='msgpack' requires the `msgpack` package"
-            raise ImportError(msg) from e
+        msgpack = _optional_module("msgpack", "msgpack", "format='msgpack'")
         return msgpack.unpackb(raw, raw=False)
+    text = raw.decode(encoding, errors)
+    if format == "text":
+        return text
+    if format == "json":
+        return json.loads(text)
+    if format == "yaml":
+        yaml = _optional_module("yaml", "PyYAML", "format='yaml'")
+        return yaml.safe_load(text)
+    if format == "toml":
+        import tomllib
+
+        return tomllib.loads(text)
     if format == "csv":
-        text = raw.decode(encoding, errors)
-        return list(csv.reader(io.StringIO(text)))
-    msg = f"Unknown format: {format!r}"
-    raise ValueError(msg)
+        with io.StringIO(text, newline="") as buf:
+            return list(csv.reader(buf))
+    raise ValueError(f"Unknown format: {format!r}")
 
 
-def atomic_write_text(path: str | os.PathLike[str], text: str, **kwargs: Any) -> WriteResult:
+def atomic_write_text(path: PathLike, text: str, **kwargs: Any) -> WriteResult:
     kwargs.setdefault("format", "text")
     return atomic_write(path, text, **kwargs)
 
 
-def atomic_write_bytes(path: str | os.PathLike[str], data: bytes, **kwargs: Any) -> WriteResult:
+def atomic_write_bytes(path: PathLike, data: bytes, **kwargs: Any) -> WriteResult:
     kwargs.setdefault("format", "bytes")
     return atomic_write(path, data, **kwargs)
 
 
-def atomic_write_json(path: str | os.PathLike[str], obj: Any, **kwargs: Any) -> WriteResult:
+def atomic_write_json(path: PathLike, obj: Any, **kwargs: Any) -> WriteResult:
     kwargs.setdefault("format", "json")
     return atomic_write(path, obj, **kwargs)
 
 
-def atomic_write_yaml(path: str | os.PathLike[str], obj: Any, **kwargs: Any) -> WriteResult:
+def atomic_write_yaml(path: PathLike, obj: Any, **kwargs: Any) -> WriteResult:
     kwargs.setdefault("format", "yaml")
     return atomic_write(path, obj, **kwargs)
 
 
-def atomic_write_toml(path: str | os.PathLike[str], obj: Any, **kwargs: Any) -> WriteResult:
+def atomic_write_toml(path: PathLike, obj: Any, **kwargs: Any) -> WriteResult:
     kwargs.setdefault("format", "toml")
     return atomic_write(path, obj, **kwargs)
 
 
-def atomic_write_pickle(path: str | os.PathLike[str], obj: Any, **kwargs: Any) -> WriteResult:
+def atomic_write_pickle(path: PathLike, obj: Any, **kwargs: Any) -> WriteResult:
     kwargs.setdefault("format", "pickle")
     return atomic_write(path, obj, **kwargs)
 
 
-def atomic_write_csv(path: str | os.PathLike[str], rows: Any, **kwargs: Any) -> WriteResult:
+def atomic_write_csv(path: PathLike, rows: Any, **kwargs: Any) -> WriteResult:
     kwargs.setdefault("format", "csv")
     return atomic_write(path, rows, **kwargs)
