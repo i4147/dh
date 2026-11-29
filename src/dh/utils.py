@@ -1,5 +1,6 @@
 """Text normalization, source inspection, URL validation, and hashing."""
 
+from __future__ import annotations
 import ast
 from collections.abc import Iterator
 from hashlib import sha256

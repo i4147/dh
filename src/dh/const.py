@@ -1,5 +1,6 @@
 """Shared colors, extension groups, and platform defaults."""
 
+from __future__ import annotations
 import builtins
 import keyword
 from typing import Final

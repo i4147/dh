@@ -1,17 +1,17 @@
 """Atomic file replacement and serialization helpers (Python 3.11+).
-
 Replacement is atomic, not a transaction across a target and its backup. Use
 ``lock_path`` with all cooperating writers for serialized read-modify-write.
 Use trusted directories: these helpers are not a sandbox for untrusted paths.
 """
 
 from __future__ import annotations
-
 import bz2
 import codecs
+from collections.abc import Callable
 import contextlib
 import csv
 import dataclasses
+from dataclasses import dataclass, field
 import errno
 import gzip
 import importlib
@@ -20,6 +20,7 @@ import json
 import logging
 import lzma
 import os
+from pathlib import Path
 import pickle
 import secrets
 import shutil
@@ -27,11 +28,9 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from pathlib import Path
 from types import ModuleType, TracebackType
 from typing import Any, BinaryIO, Literal, Self, cast
+
 
 __all__: list[str] = [
     "DEFAULT_OPTIONS",
@@ -47,7 +46,6 @@ __all__: list[str] = [
     "atomic_write_toml",
     "atomic_write_yaml",
 ]
-
 PathLike = str | os.PathLike[str]
 Format = Literal["json", "yaml", "toml", "pickle", "csv", "text", "bytes", "msgpack"]
 Compression = Literal["gzip", "bz2", "lzma", "zstd"]
@@ -77,7 +75,6 @@ _UNSET = _Unset()
 @dataclass(frozen=True)
 class Options:
     """Write settings. Explicit ``mode`` and ``mode_from`` override ``preserve_mode``.
-
     ``preserve_times`` copies both access and modification times. ``fallback``
     restages in the target directory on a cross-device replacement failure.
     Independently, ``in_place_fallback`` opts into a non-atomic write on selected
@@ -424,7 +421,6 @@ def _backup(src: Path, dst: Path, opts: Options) -> None:
         same = False
     if same:
         raise shutil.SameFileError(f"Backup path refers to the target: {dst}")
-
     fd, filename = tempfile.mkstemp(prefix=".atomicio-backup-", dir=dst.parent)
     tmp = Path(filename)
     try:
@@ -649,7 +645,6 @@ def atomic_write(
     **kwargs: Any,
 ) -> WriteResult:
     """Serialize data and publish it with an atomic replacement.
-
     Pass ``update`` instead of data to compute new data from the old bytes.
     By default symlinks are resolved before writing. With ``follow_symlinks=False``
     the final directory entry is replaced, but metadata, backup, and update can
@@ -667,7 +662,6 @@ def atomic_write(
             raise TypeError("Provide either `data` or `update=`, not both")
     elif data is _UNSET:
         raise TypeError("atomic_write() requires `data` or `update=`")
-
     target = Path(os.path.realpath(path)) if opts.follow_symlinks else Path(path)
     start = time.monotonic()
     result = WriteResult(path=target, written=False, dry_run=opts.dry_run, format=opts.format)
@@ -765,7 +759,6 @@ def _atomic_write(
     preserve_mtime: bool,
 ) -> None:
     """Compatibility helper: write exact UTF-8 text and return ``None``.
-
     ``preserve_mtime`` preserves both atime and mtime, as in the caller's
     original helper. The parent must exist. Replace the final path entry,
     not a symlink's referent. New files default to owner-only permissions.

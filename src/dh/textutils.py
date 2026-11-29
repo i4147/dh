@@ -1,5 +1,6 @@
 """Dependency-free word counting, identifier conversion, and edit distance."""
 
+from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 import re
