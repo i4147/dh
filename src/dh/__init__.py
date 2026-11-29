@@ -226,6 +226,9 @@ __all__ += [
     "failures",
     "mpf",
     "values",
+    "mpf_task",
+    "active_tasks",
+    "join_tasks",
 ]
 # __all__ += [
 #    "PoolMethod",

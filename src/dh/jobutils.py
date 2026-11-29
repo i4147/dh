@@ -13,14 +13,24 @@ import os
 import pickle
 import queue
 import signal
+import sys
 import traceback
+from multiprocessing.connection import Connection
+from threading import Event
+
 from typing import TYPE_CHECKING, Any, Generator, Generic, Literal, Protocol, TypeAlias, TypeVar, cast
+from functools import wraps
+from threading import Semaphore, Thread
+from typing import ParamSpec
+
 
 from loguru import logger
 
 
 if TYPE_CHECKING:
     from multiprocessing.pool import Pool as MpPool
+
+P = ParamSpec("P")
 
 __all__: list[str] = [
     "Method",
@@ -31,6 +41,9 @@ __all__: list[str] = [
     "failures",
     "mpf",
     "values",
+    "mpf_task",
+    "active_tasks",
+    "join_tasks",
 ]
 
 T = TypeVar("T")
@@ -74,7 +87,6 @@ class TaskError(MpfError):
 
 class Method(StrEnum):
     JOBLIB = "joblib"
-    INTERPRETER = "interpreter"
     PROCESS = "process"
     THREAD = "thread"
     MAP = "map"
@@ -103,7 +115,7 @@ class Method(StrEnum):
 
 
 STAR_METHODS: frozenset[Method] = frozenset({Method.STARMAP, Method.STARMAP_ASYNC})
-EXECUTOR_METHODS: frozenset[Method] = frozenset({Method.PROCESS, Method.THREAD, Method.INTERPRETER})
+EXECUTOR_METHODS: frozenset[Method] = frozenset({Method.PROCESS, Method.THREAD})
 UNPICKLED_METHODS: frozenset[Method] = frozenset({Method.THREAD, Method.JOBLIB})
 
 
@@ -237,9 +249,6 @@ def _iter_windowed(packed: Iterable[Packed], window_size: int) -> Iterator[list[
 
 
 def _check_available(method: Method) -> None:
-    if method is Method.INTERPRETER and not hasattr(cf, "InterpreterPoolExecutor"):
-        msg = "InterpreterPoolExecutor requires Python 3.14+"
-        raise MethodUnavailableError(msg)
     if method is Method.JOBLIB and importlib.util.find_spec("joblib") is None:
         msg = "joblib is not installed (pip install 'joblib>=1.4')"
         raise MethodUnavailableError(msg)
@@ -291,9 +300,6 @@ def _make_executor(method: Method, workers: int, mp_ctx: Any, maxtasksperchild: 
             return cf.ProcessPoolExecutor(**kwargs)
         case Method.THREAD:
             return cf.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="mpf")
-        case Method.INTERPRETER:
-            factory = cf.InterpreterPoolExecutor
-            return factory(max_workers=workers)
     msg = f"not an executor method: {method}"
     raise AssertionError(msg)
 
@@ -532,6 +538,27 @@ def _log_failure(outcome: AnyOutcome) -> None:
         logger.debug("traceback for {!r}:\n{}", outcome.item, outcome.traceback)
 
 
+@contextlib.contextmanager
+def _managed_logging(enabled: bool) -> Iterator[None]:
+    if not enabled:
+        # Disable loguru output for mpf calls when logging is off without mutating caller sinks permanently.
+        handler_id = logger.add(sys.stderr, level="CRITICAL + 1")
+        logger.disable("mpf")
+        try:
+            yield
+        finally:
+            logger.enable("mpf")
+            logger.remove(handler_id)
+        return
+
+    logger.enable("mpf")
+    handler_id = logger.add(sys.stderr, level="INFO")
+    try:
+        yield
+    finally:
+        logger.remove(handler_id)
+
+
 def mpf(
     func: Callable[..., R],
     items: Iterable[T],
@@ -547,105 +574,393 @@ def mpf(
     mp_context: StartMethod | None = None,
     backend: str | None = None,
     description: str = "Processing",
+    logging: bool = False,
 ) -> list[Outcome[T, R]]:
     """Execute tasks with the selected backend and collect typed success or failure outcomes."""
-    chosen = Method.parse(method)
-    if progress not in (None, "tqdm", "rich"):
-        msg = f"progress must be None, 'tqdm' or 'rich', got {progress!r}"
-        raise ValueError(msg)
-    if on_error not in ("collect", "raise"):
-        msg = f"on_error must be 'collect' or 'raise', got {on_error!r}"
-        raise ValueError(msg)
-    if maxtasksperchild is not None and maxtasksperchild < 1:
-        msg = "maxtasksperchild must be >= 1"
-        raise ValueError(msg)
+    with _managed_logging(logging):
+        chosen = Method.parse(method)
+        if progress not in (None, "tqdm", "rich"):
+            msg = f"progress must be None, 'tqdm' or 'rich', got {progress!r}"
+            raise ValueError(msg)
+        if on_error not in ("collect", "raise"):
+            msg = f"on_error must be 'collect' or 'raise', got {on_error!r}"
+            raise ValueError(msg)
+        if maxtasksperchild is not None and maxtasksperchild < 1:
+            msg = "maxtasksperchild must be >= 1"
+            raise ValueError(msg)
 
-    _check_available(chosen)
-    mp_ctx = _resolve_mp_context(mp_context)
+        _check_available(chosen)
+        mp_ctx = _resolve_mp_context(mp_context)
 
-    if isinstance(items, Sequence):
-        total: int | None = len(items)
-        if total == 0:
-            return []
-        if chosen in STAR_METHODS:
-            _check_star_items(items)
-        packed_iter: Iterator[Packed] = enumerate(items)
-        items_by_index: dict[int, Any] | None = None
-    else:
-        materialized = list(items)
-        total = len(materialized)
-        if total == 0:
-            return []
-        if chosen in STAR_METHODS:
-            _check_star_items(materialized)
-        packed_iter = enumerate(materialized)
-        items_by_index = None
+        if isinstance(items, Sequence):
+            total: int | None = len(items)
+            if total == 0:
+                return []
+            if chosen in STAR_METHODS:
+                _check_star_items(items)
+            packed_iter: Iterator[Packed] = enumerate(items)
+            items_by_index: dict[int, Any] | None = None
+        else:
+            materialized = list(items)
+            total = len(materialized)
+            if total == 0:
+                return []
+            if chosen in STAR_METHODS:
+                _check_star_items(materialized)
+            packed_iter = enumerate(materialized)
+            items_by_index = None
 
-    task = _Task(func, chosen in STAR_METHODS)
-    if chosen not in UNPICKLED_METHODS:
-        _check_picklable(task, chosen)
+        task = _Task(func, chosen in STAR_METHODS)
+        if chosen not in UNPICKLED_METHODS:
+            _check_picklable(task, chosen)
 
-    count = _resolve_workers(chosen, workers, total)
-    size = _resolve_chunksize(chosen, chunksize, total, count)
-    inflight_limit = _resolve_max_in_flight(max_in_flight, count, size, total)
+        count = _resolve_workers(chosen, workers, total)
+        size = _resolve_chunksize(chosen, chunksize, total, count)
+        inflight_limit = _resolve_max_in_flight(max_in_flight, count, size, total)
 
-    if isinstance(items, Sequence) and not ordered:
-        items_by_index = dict(enumerate(items))
+        if isinstance(items, Sequence) and not ordered:
+            items_by_index = dict(enumerate(items))
 
-    logger.debug(
-        "mpf start: method={} workers={} chunksize={} max_in_flight={} items={} ctx={}",
-        chosen.value,
-        count,
-        size,
-        inflight_limit,
-        total,
-        getattr(mp_ctx, "get_start_method", lambda: "default")(),
-    )
+        logger.debug(
+            "mpf start: method={} workers={} chunksize={} max_in_flight={} items={} ctx={}",
+            chosen.value,
+            count,
+            size,
+            inflight_limit,
+            total,
+            getattr(mp_ctx, "get_start_method", lambda: "default")(),
+        )
 
-    seen: dict[int, AnyOutcome] = {}
-    bar = _make_progress(progress, total, description)
-    runner = _select_runner(
-        chosen,
-        task,
-        packed_iter,
-        count,
-        size,
-        mp_ctx,
-        backend,
-        inflight_limit,
-        maxtasksperchild,
-    )
+        seen: dict[int, AnyOutcome] = {}
+        bar = _make_progress(progress, total, description)
+        runner = _select_runner(
+            chosen,
+            task,
+            packed_iter,
+            count,
+            size,
+            mp_ctx,
+            backend,
+            inflight_limit,
+            maxtasksperchild,
+        )
 
-    try:
-        with contextlib.closing(runner):
-            for outcome in runner:
-                seen[outcome.index] = outcome
-                bar.advance()
-                if not outcome.ok:
-                    _log_failure(outcome)
-                    if on_error == "raise":
-                        raise TaskError(outcome)
-    except TaskError:
-        raise
-    except KeyboardInterrupt:
-        logger.warning("interrupted; workers were shut down")
-        raise
-    except Exception as exc:
-        logger.error("{} aborted: {}: {}", chosen.value, type(exc).__name__, exc)
-        if on_error == "raise":
-            msg = f"{chosen.value} aborted: {exc}"
-            raise MpfError(msg) from exc
-        for idx in range(total):
-            if idx not in seen:
-                src_item = items[idx] if isinstance(items, Sequence) else (items_by_index or {}).get(idx)
-                seen[idx] = Outcome(idx, src_item, error=f"not completed: {type(exc).__name__}: {exc}")
-                bar.advance()
-    finally:
-        bar.close()
+        try:
+            with contextlib.closing(runner):
+                for outcome in runner:
+                    seen[outcome.index] = outcome
+                    bar.advance()
+                    if not outcome.ok:
+                        _log_failure(outcome)
+                        if on_error == "raise":
+                            raise TaskError(outcome)
+        except TaskError:
+            raise
+        except KeyboardInterrupt:
+            logger.warning("interrupted; workers were shut down")
+            raise
+        except Exception as exc:
+            logger.error("{} aborted: {}: {}", chosen.value, type(exc).__name__, exc)
+            if on_error == "raise":
+                msg = f"{chosen.value} aborted: {exc}"
+                raise MpfError(msg) from exc
+            for idx in range(total):
+                if idx not in seen:
+                    src_item = items[idx] if isinstance(items, Sequence) else (items_by_index or {}).get(idx)
+                    seen[idx] = Outcome(idx, src_item, error=f"not completed: {type(exc).__name__}: {exc}")
+                    bar.advance()
+        finally:
+            bar.close()
 
-    results = [seen[i] for i in range(total) if i in seen] if ordered else list(seen.values())
-    if ordered and len(results) < total:
-        known = {o.index for o in results}
-        results.extend(o for idx, o in sorted(seen.items()) if idx not in known)
+        results = [seen[i] for i in range(total) if i in seen] if ordered else list(seen.values())
+        if ordered and len(results) < total:
+            known = {o.index for o in results}
+            results.extend(o for idx, o in sorted(seen.items()) if idx not in known)
 
-    return cast("list[Outcome[T, R]]", results)
+        return cast("list[Outcome[T, R]]", results)
+
+
+class _TaskRunner(Generic[P, R]):
+    """Callable wrapper turning a function into a Termux-friendly async worker or mpf mapper."""
+
+    def __init__(
+        self,
+        func: Callable[P, R],
+        *,
+        method: Method | str = Method.THREAD,
+        workers: int | None = None,
+        chunksize: int | None = None,
+        max_in_flight: int | None = None,
+        maxtasksperchild: int | None = None,
+        progress: ProgressKind | None = None,
+        ordered: bool = True,
+        on_error: ErrorMode = "collect",
+        mp_context: StartMethod | None = None,
+        backend: str | None = None,
+        description: str | None = None,
+        logging: bool = False,
+        daemon: bool = False,
+    ) -> None:
+        wraps(func)(self)
+        self._func = func
+        self._method = Method.parse(method)
+        self._workers = workers
+        self._chunksize = chunksize
+        self._max_in_flight = max_in_flight
+        self._maxtasksperchild = maxtasksperchild
+        self._progress = progress
+        self._ordered = ordered
+        self._on_error = on_error
+        self._mp_context = mp_context
+        self._backend = backend
+        self._description = description or getattr(func, "__name__", "Processing")
+        self._logging = logging
+        self._daemon = daemon
+        limit = max(
+            1, max_in_flight if max_in_flight is not None else (workers or _resolve_workers(self._method, None, 64))
+        )
+        self._semaphore = Semaphore(limit)
+
+    def _guarded_call(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        with self._semaphore:
+            return self._func(*args, **kwargs)
+
+    '''
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Thread | mp.Process:
+        """Spawn a background Thread or Process for a single call."""
+        use_process = self._method is Method.PROCESS or self._method not in {Method.THREAD, Method.JOBLIB}
+        if use_process:
+            ctx = _resolve_mp_context(self._mp_context)
+            worker: Thread | mp.Process = ctx.Process(
+                target=self._guarded_call,
+                args=args,
+                kwargs=kwargs,
+                daemon=self._daemon,
+            )
+        else:
+            worker = Thread(
+                target=self._guarded_call,
+                args=args,
+                kwargs=kwargs,
+                name=f"mpf-{getattr(self._func, '__name__', 'task')}",
+                daemon=self._daemon,
+            )
+        _TRACKED_WORKERS.append(worker)
+        worker.start()
+        return worker
+    '''
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> TaskHandle[R]:
+        item_repr = (args, kwargs) if kwargs else (args[0] if len(args) == 1 else args)
+        use_process = self._method is Method.PROCESS or self._method not in {Method.THREAD, Method.JOBLIB}
+
+        if use_process:
+            ctx = _resolve_mp_context(self._mp_context)
+            parent_conn, child_conn = ctx.Pipe(duplex=False)
+
+            def _proc_target() -> None:
+                try:
+                    with self._semaphore:
+                        val = self._func(*args, **kwargs)
+                    out: AnyOutcome = Outcome(0, item_repr, value=val)
+                except Exception as exc:
+                    out = Outcome(
+                        0,
+                        item_repr,
+                        error=f"{type(exc).__name__}: {exc}",
+                        traceback=traceback.format_exc(),
+                    )
+                try:
+                    child_conn.send(out)
+                finally:
+                    child_conn.close()
+
+            worker: Thread | mp.Process = ctx.Process(
+                target=_proc_target,
+                daemon=self._daemon,
+            )
+            handle: TaskHandle[R] = TaskHandle(0, item_repr, worker, conn=parent_conn)
+        else:
+            handle = TaskHandle(0, item_repr, None)  # type: ignore[arg-type]
+
+            def _thread_target() -> None:
+                try:
+                    with self._semaphore:
+                        val = self._func(*args, **kwargs)
+                    handle.set_outcome(Outcome(0, item_repr, value=val))
+                except Exception as exc:
+                    handle.set_outcome(
+                        Outcome(
+                            0,
+                            item_repr,
+                            error=f"{type(exc).__name__}: {exc}",
+                            traceback=traceback.format_exc(),
+                        )
+                    )
+
+            worker = Thread(
+                target=_thread_target,
+                name=f"mpf-{getattr(self._func, '__name__', 'task')}",
+                daemon=self._daemon,
+            )
+            handle._worker = worker
+
+        _TRACKED_WORKERS.append(worker)
+        worker.start()
+        return handle
+
+    def map(
+        self,
+        items: Iterable[Any],
+        *,
+        method: Method | str | None = None,
+        workers: int | None = None,
+        chunksize: int | None = None,
+        max_in_flight: int | None = None,
+        maxtasksperchild: int | None = None,
+        progress: ProgressKind | None = None,
+        ordered: bool | None = None,
+        on_error: ErrorMode | None = None,
+        mp_context: StartMethod | None = None,
+        backend: str | None = None,
+        description: str | None = None,
+        logging: bool | None = None,
+    ) -> list[Outcome[Any, R]]:
+        """Run the decorated function across an iterable using mpf."""
+        effective_method = Method.parse(method) if method is not None else self._method
+        if effective_method is Method.THREAD and method is None:
+            effective_method = Method.IMAP_UNORDERED
+        return mpf(
+            self._func,
+            items,
+            method=effective_method,
+            workers=workers if workers is not None else self._workers,
+            chunksize=chunksize if chunksize is not None else self._chunksize,
+            max_in_flight=max_in_flight if max_in_flight is not None else self._max_in_flight,
+            maxtasksperchild=maxtasksperchild if maxtasksperchild is not None else self._maxtasksperchild,
+            progress=progress if progress is not None else self._progress,
+            ordered=ordered if ordered is not None else self._ordered,
+            on_error=on_error if on_error is not None else self._on_error,
+            mp_context=mp_context if mp_context is not None else self._mp_context,
+            backend=backend if backend is not None else self._backend,
+            description=description if description is not None else self._description,
+            logging=logging if logging is not None else self._logging,
+        )
+
+
+_TRACKED_WORKERS: list[Thread | mp.Process] = []
+
+
+def active_tasks() -> list[Thread | mp.Process]:
+    """Return currently alive background threads/processes spawned by @mpf_task."""
+    alive = [w for w in _TRACKED_WORKERS if w.is_alive()]
+    _TRACKED_WORKERS[:] = alive
+    return alive
+
+
+def join_tasks(timeout: float | None = None) -> None:
+    """Wait for all tracked @mpf_task background workers to finish."""
+    for worker in list(active_tasks()):
+        worker.join(timeout=timeout)
+
+
+def mpf_task(
+    func: Callable[P, R] | None = None,
+    *,
+    method: Method | str = Method.THREAD,
+    workers: int | None = None,
+    chunksize: int | None = None,
+    max_in_flight: int | None = None,
+    maxtasksperchild: int | None = None,
+    progress: ProgressKind | None = None,
+    ordered: bool = True,
+    on_error: ErrorMode = "collect",
+    mp_context: StartMethod | None = None,
+    backend: str | None = None,
+    description: str | None = None,
+    logging: bool = False,
+    daemon: bool = False,
+) -> _TaskRunner[P, R] | Callable[[Callable[P, R]], _TaskRunner[P, R]]:
+    """Decorator for single-call async execution or batch mpf.map() execution."""
+
+    def _decorate(fn: Callable[P, R]) -> _TaskRunner[P, R]:
+        return _TaskRunner(
+            fn,
+            method=method,
+            workers=workers,
+            chunksize=chunksize,
+            max_in_flight=max_in_flight,
+            maxtasksperchild=maxtasksperchild,
+            progress=progress,
+            ordered=ordered,
+            on_error=on_error,
+            mp_context=mp_context,
+            backend=backend,
+            description=description,
+            logging=logging,
+            daemon=daemon,
+        )
+
+    if func is not None:
+        return _decorate(func)
+    return _decorate
+
+
+class TaskHandle(Generic[R]):
+    """Handle for a single @mpf_task call preserving return values and exceptions."""
+
+    def __init__(self, index: int, item: Any, worker: Thread | mp.Process, conn: Connection | None = None) -> None:
+        self.index = index
+        self.item = item
+        self._worker = worker
+        self._conn = conn
+        self._done = Event()
+        self._outcome: Outcome[Any, R] | None = None
+
+    def set_outcome(self, outcome: Outcome[Any, R]) -> None:
+        self._outcome = outcome
+        self._done.set()
+
+    def done(self) -> bool:
+        if self._done.is_set():
+            return True
+        if not self._worker.is_alive():
+            self._collect_from_pipe()
+            self._done.set()
+        return self._done.is_set()
+
+    def _collect_from_pipe(self) -> None:
+        if self._outcome is not None or self._conn is None:
+            return
+        try:
+            if self._conn.poll():
+                self._outcome = cast("Outcome[Any, R]", self._conn.recv())
+        except EOFError:
+            self._outcome = Outcome(
+                self.index,
+                self.item,
+                error="WorkerExited: process terminated before sending outcome",
+            )
+        finally:
+            with contextlib.suppress(Exception):
+                self._conn.close()
+
+    @property
+    def outcome(self) -> Outcome[Any, R]:
+        self.result()
+        assert self._outcome is not None
+        return self._outcome
+
+    def result(self, timeout: float | None = None) -> R:
+        if not self._done.is_set():
+            self._worker.join(timeout=timeout)
+            self._collect_from_pipe()
+            if self._worker.is_alive():
+                msg = f"Task timed out after {timeout}s"
+                raise TimeoutError(msg)
+            self._done.set()
+
+        assert self._outcome is not None
+        if not self._outcome.ok:
+            raise TaskError(self._outcome)
+        return cast("R", self._outcome.value)
