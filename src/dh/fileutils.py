@@ -820,8 +820,11 @@ def format_bytes(n: int) -> str:
     return f"{sign}{value:.2f} TiB"
 
 
-def fsz(n: float) -> str:
+def fsz(n: float, rounded: bool = False) -> str:
     """Format a byte count as a compact human-readable size."""
+    if n is None:
+        msg = "n must be a float or int"
+        raise ValueError(msg)
     sign = "-" if n < 0 else ""
     value = int(abs(n))
     if value == 0:
@@ -829,7 +832,11 @@ def fsz(n: float) -> str:
     units = ("B", "KB", "MB", "GB", "TB")
     i = min((value.bit_length() - 1) // 10, len(units) - 1)
     if i == 0:
-        return f"{sign} {value} B"
+        if rounded:
+            return f"{round(value)}"
+        return f"{sign} {value}"
+    if rounded:
+        return f"{round(value / (1 << (10 * i)))} {units[i][0]}"
     return f"{sign} {value / (1 << (10 * i)):.2f} {units[i]}"
 
 

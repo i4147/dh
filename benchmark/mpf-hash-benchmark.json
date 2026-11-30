@@ -1,0 +1,103 @@
+{
+  "folder": "/storage/emulated/0",
+  "recursive": true,
+  "files_count": 404,
+  "total_bytes": 287294780,
+  "mp_context": "fork",
+  "workers": null,
+  "chunksize": null,
+  "max_in_flight": null,
+  "fastest_method": "map",
+  "results": [
+    {
+      "method": "imap_unordered",
+      "status": "ok",
+      "elapsed_sec": 1.036095,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 389.93
+    },
+    {
+      "method": "imap",
+      "status": "ok",
+      "elapsed_sec": 0.91901,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 439.6
+    },
+    {
+      "method": "map",
+      "status": "ok",
+      "elapsed_sec": 0.912021,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 442.97
+    },
+    {
+      "method": "map_async",
+      "status": "ok",
+      "elapsed_sec": 0.934682,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 432.23
+    },
+    {
+      "method": "starmap",
+      "status": "ok",
+      "elapsed_sec": 0.962043,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 419.94
+    },
+    {
+      "method": "starmap_async",
+      "status": "ok",
+      "elapsed_sec": 0.967735,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 417.47
+    },
+    {
+      "method": "apply_async",
+      "status": "ok",
+      "elapsed_sec": 1.389126,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 290.83
+    },
+    {
+      "method": "process",
+      "status": "ok",
+      "elapsed_sec": 1.103473,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 366.12
+    },
+    {
+      "method": "thread",
+      "status": "ok",
+      "elapsed_sec": 1.43632,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 281.27
+    },
+    {
+      "method": "joblib",
+      "status": "ok",
+      "elapsed_sec": 2.029412,
+      "files_total": 404,
+      "files_hashed": 404,
+      "files_failed": 0,
+      "files_per_sec": 199.07
+    }
+  ]
+}

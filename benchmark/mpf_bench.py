@@ -10,7 +10,7 @@ from typing import Any
 from loguru import logger
 
 # Import from your mpf module (adjust import path if needed)
-from dh import Method, MethodUnavailableError, MpfError, mpf, values
+from dh.jobutils import Method, MethodUnavailableError, MpfError, mpf, values
 
 
 ALL_METHODS: list[Method] = [
@@ -23,7 +23,6 @@ ALL_METHODS: list[Method] = [
     Method.APPLY_ASYNC,
     Method.PROCESS,
     Method.THREAD,
-    Method.INTERPRETER,
     Method.JOBLIB,
 ]
 
@@ -114,9 +113,7 @@ def run_single_benchmark(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Benchmark all mpf methods hashing files in a folder and output JSON."
-    )
+    parser = argparse.ArgumentParser(description="Benchmark all mpf methods hashing files in a folder and output JSON.")
     parser.add_argument("folder", type=Path, help="Target folder path to scan and hash.")
     parser.add_argument(
         "-o",
