@@ -1315,10 +1315,6 @@ def sorted_by_size(paths: list[Path]) -> list[tuple[float, Path]]:
 # ---------------------------------------------------------------------------
 # Process runner (formerly _ProcRunner)
 # ---------------------------------------------------------------------------
-class RunResult(NamedTuple):
-    code: int
-    stdout: str
-    stderr: str
 
 
 def runcmd(
@@ -1328,14 +1324,7 @@ def runcmd(
     stdin: str | bytes | None = None,
     cwd: str | Path | None = None,
     env: Mapping[str, str] | None = None,
-) -> RunResult:
-    """Run an argument vector without a shell and return (code, stdout, stderr).
-    stdin=None inherits no input (DEVNULL) for backward compatibility; pass a
-    str/bytes to feed the child. env is merged over os.environ. Streams are
-    cleaned with clean_terminal_transcript. Codes 127/126/124 indicate
-    missing executable, permission failure, and timeout. Timeout preserves
-    partial output. Invalid arguments raise immediately.
-    """
+) -> tuple[int, str, str]:
     if isinstance(cmd, (str, bytes)):
         msg = "cmd must be an argument sequence, not a string"
         raise TypeError(msg)
@@ -1381,10 +1370,10 @@ def runcmd(
             sys.stderr.write(stderr)
             sys.stderr.flush()
 
-    def fail(code: int, message: str) -> RunResult:
+    def fail(code: int, message: str) -> tuple[int,str,str]:
         message = clean_terminal_transcript(message)
         emit("", message)
-        return RunResult(code, "", message)
+        return (code, "", message)
 
     run_kwargs: dict[str, Any] = {
         "stdout": subprocess.PIPE,
@@ -1403,21 +1392,21 @@ def runcmd(
     try:
         result = subprocess.run(command, **run_kwargs)
     except FileNotFoundError:
-        return fail(127, f"Command not found: {command[0]!r}")
+        return (127, "", f"Command not found: {command[0]!r}")
     except PermissionError:
-        return fail(126, f"Permission denied: {command[0]!r}")
+        return (126, "", f"Permission denied: {command[0]!r}")
     except subprocess.TimeoutExpired as exc:
         stdout = decode_output(exc.stdout)
         stderr = decode_output(exc.stderr)
         message = f"Command timed out after {timeout}s: {' '.join(command)}"
         stderr = clean_terminal_transcript(f"{stderr.rstrip()}\n{message}".lstrip())
         emit(stdout, stderr)
-        return RunResult(124, stdout, stderr)
+        return (124, stdout, stderr)
     except OSError as exc:
-        return fail(1, f"OS error running {command[0]!r}: {exc}")
+        return (1, "", f"OS error running {command[0]!r}: {exc}")
     except Exception as exc:
-        return fail(1, f"Unexpected error running {command[0]!r}: {exc}")
+        return (1, "", f"Unexpected error running {command[0]!r}: {exc}")
     stdout = decode_output(result.stdout)
     stderr = decode_output(result.stderr)
     emit(stdout, stderr)
-    return RunResult(result.returncode, stdout, stderr)
+    return (result.returncode, stdout, stderr)
