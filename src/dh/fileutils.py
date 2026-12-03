@@ -1,4 +1,8 @@
 from __future__ import annotations
+from collections.abc import Collection
+from pathlib import Path
+from secrets import choice
+from string import ascii_letters, digits
 import codecs
 from collections import defaultdict
 from collections.abc import Callable, Collection, Generator, Iterator, Mapping, Sequence
@@ -180,12 +184,6 @@ def unique_path(path: Path | str) -> Path:
         except OSError:
             return candidate
         counter += 1
-
-
-from collections.abc import Collection
-from pathlib import Path
-from secrets import choice
-from string import ascii_letters, digits
 
 
 DEFAULT_ALPHABET = ascii_letters + digits
@@ -1370,7 +1368,7 @@ def runcmd(
             sys.stderr.write(stderr)
             sys.stderr.flush()
 
-    def fail(code: int, message: str) -> tuple[int,str,str]:
+    def fail(code: int, message: str) -> tuple[int, str, str]:
         message = clean_terminal_transcript(message)
         emit("", message)
         return (code, "", message)
