@@ -9,26 +9,19 @@ Examples:
 
 from __future__ import annotations
 
-import argparse
-from functools import partial
-import hashlib
-import json
-import os
 from pathlib import Path
-import platform
-import statistics
-import sys
-import time
-from typing import Any
+from typing import Callable, Any
 
-from dh.jobutils import Method, MethodUnavailableError, failures, mpf
+from dh.jobutils import Method
 
 
-READ_SIZE = 1024 * 1024
+READ_SIZE: int = 1024 * 1024
 
 
 def hash_file(path: str, algo: str = "sha256") -> str:
     """Return the hex digest of a file (module-level so every backend can pickle it)."""
+    import hashlib
+
     digest = hashlib.new(algo)
     with open(path, "rb") as fh:
         while block := fh.read(READ_SIZE):
@@ -50,6 +43,8 @@ def collect_files(root: Path, pattern: str, max_files: int | None) -> list[str]:
 
 
 def total_bytes(files: list[str]) -> int:
+    import os
+
     total = 0
     for name in files:
         try:
@@ -60,6 +55,8 @@ def total_bytes(files: list[str]) -> int:
 
 
 def summarize(times: list[float], n_files: int, n_bytes: int) -> dict[str, Any]:
+    import statistics
+
     best = min(times)
     mean = statistics.fmean(times)
     return {
@@ -73,7 +70,9 @@ def summarize(times: list[float], n_files: int, n_bytes: int) -> dict[str, Any]:
     }
 
 
-def run_serial(func, files: list[str]) -> tuple[float, dict[str, str]]:
+def run_serial(func: Callable[..., Any], files: list[str]) -> tuple[float, dict[str, str]]:
+    import time
+
     start = time.perf_counter()
     digests = {f: func(f) for f in files}
     return time.perf_counter() - start, digests
@@ -81,7 +80,7 @@ def run_serial(func, files: list[str]) -> tuple[float, dict[str, str]]:
 
 def bench_method(
     method: Method,
-    func,
+    func: Callable[..., Any],
     files: list[str],
     repeat: int,
     workers: int | None,
@@ -89,6 +88,9 @@ def bench_method(
     reference: dict[str, str],
     n_bytes: int,
 ) -> dict[str, Any]:
+    import time
+    from dh.jobutils import MethodUnavailableError, failures, mpf
+
     items: list[Any] = [(f,) for f in files] if method in (Method.STARMAP, Method.STARMAP_ASYNC) else files
     times: list[float] = []
     last: list = []
@@ -118,6 +120,15 @@ def bench_method(
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+    from functools import partial
+    import hashlib
+    import json
+    import os
+    import platform
+    import sys
+    import time
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path, help="folder whose files will be hashed (recursive)")
     parser.add_argument("-o", "--output", type=Path, help="write JSON here (default: stdout)")

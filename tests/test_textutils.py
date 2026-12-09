@@ -1,19 +1,6 @@
 """Text utility contracts and edge cases."""
 
-from collections import Counter
-from itertools import product
-
 import pytest
-import dh
-from dh import textutils
-from dh import (
-    count_words,
-    levenshtein,
-    text_distance,
-    to_camel,
-    to_snake,
-    word_frequencies,
-)
 
 
 @pytest.mark.parametrize(
@@ -32,11 +19,16 @@ from dh import (
     ],
 )
 def test_levenshtein(left: str, right: str, expected: int) -> None:
+    from dh import levenshtein
+
     assert levenshtein(left, right) == expected
     assert levenshtein(right, left) == expected
 
 
 def test_distance_contract() -> None:
+    from itertools import product
+    from dh import levenshtein, text_distance
+
     assert text_distance("", "") == 0.0
     assert text_distance("", "abc") == 1.0
     assert text_distance("kitten", "sitting") == pytest.approx(3 / 7)
@@ -63,11 +55,16 @@ def test_distance_contract() -> None:
     ],
 )
 def test_count_words(text: str, expected: int) -> None:
+    from dh import count_words, word_frequencies
+
     assert count_words(text) == expected
     assert sum(word_frequencies(text).values()) == expected
 
 
 def test_word_frequencies() -> None:
+    from collections import Counter
+    from dh import word_frequencies
+
     assert word_frequencies("") == Counter()
     counts = word_frequencies("Straße STRASSE café cafe\u0301 don't don’t")
     assert counts == Counter({"strasse": 2, "café": 2, "don't": 2})
@@ -92,6 +89,8 @@ def test_word_frequencies() -> None:
     ],
 )
 def test_case_conversion(text: str, snake: str, camel: str, pascal: str) -> None:
+    from dh import to_camel, to_snake
+
     assert to_snake(text) == snake
     assert to_snake(snake) == snake
     assert to_camel(text) == camel
@@ -99,6 +98,9 @@ def test_case_conversion(text: str, snake: str, camel: str, pascal: str) -> None
 
 
 def test_package_exports() -> None:
+    import dh
+    from dh import textutils
+
     for name in textutils.__all__:
         assert getattr(dh, name) is getattr(textutils, name)
         assert name in dh.__all__

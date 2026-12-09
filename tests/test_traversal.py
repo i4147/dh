@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 import dh
-from dh import fileutils
 from typing import NoReturn
 
 
@@ -31,6 +30,8 @@ def tree(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize("ext", [[".rst"], ["rst"], ["RST"]])
 def test_extension_filter(tree: Path, ext: list[str]) -> None:
+    from dh import fileutils
+
     files = fileutils.get_files(tree, ext=ext, skip_dirs={"skip", "__pycache__"})
     assert {p.relative_to(tree).as_posix() for p in files} == {"guide.rst", "upper.RST", "nested/child.rst"}
     assert all(isinstance(p, Path) for p in files)
@@ -38,6 +39,8 @@ def test_extension_filter(tree: Path, ext: list[str]) -> None:
 
 
 def test_directory_mode(tree: Path) -> None:
+    from dh import fileutils
+
     dirs = fileutils.get_files(
         tree, ext=[".absent"], nobinary=True, pyfiles=True, dirs_only=True, skip_dirs={"skip", "__pycache__"}
     )
@@ -46,6 +49,8 @@ def test_directory_mode(tree: Path) -> None:
 
 
 def test_combined_filters(tree: Path) -> None:
+    from dh import fileutils
+
     assert fileutils.get_files(tree, ext=[".py"], pyfiles=True) == [tree / "source.py"]
     assert set(fileutils.get_pyfiles(tree)) == {tree / "source.py", tree / "script"}
     assert tree / "data.bin" not in fileutils.get_nobinary(tree)
@@ -53,6 +58,8 @@ def test_combined_filters(tree: Path) -> None:
 
 
 def test_single_file_and_missing(tree: Path) -> None:
+    from dh import fileutils
+
     assert fileutils.get_files(tree / "guide.rst", ["txt"]) == []
     assert fileutils.get_files(tree / "guide.rst") == [tree / "guide.rst"]
     with pytest.raises(OSError):
@@ -60,6 +67,8 @@ def test_single_file_and_missing(tree: Path) -> None:
 
 
 def test_symlinks_are_not_followed(tree: Path) -> None:
+    from dh import fileutils
+
     (tree / "link").symlink_to(tree / "nested", target_is_directory=True)
     (tree / "filelink.rst").symlink_to(tree / "guide.rst")
     assert tree / "filelink.rst" not in fileutils.get_files(tree)
@@ -67,6 +76,7 @@ def test_symlinks_are_not_followed(tree: Path) -> None:
 
 
 def test_scandir_prunes_before_descent(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dh import fileutils
     import os
 
     real_scandir = os.scandir
@@ -84,6 +94,7 @@ def test_scandir_prunes_before_descent(tree: Path, monkeypatch: pytest.MonkeyPat
 
 
 def test_walker_errors_propagate(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dh import fileutils
     import os
 
     def denied(path: Path) -> NoReturn:
@@ -95,17 +106,22 @@ def test_walker_errors_propagate(tree: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_custom_skips_replace_defaults(tree: Path) -> None:
+    from dh import fileutils
+
     assert tree / "__pycache__" / "cache.rst" in fileutils.get_files(tree, skip_dirs=set())
     assert tree / "__pycache__" / "cache.rst" not in fileutils.get_files(tree)
 
 
 def test_legacy_walkers_share_scandir(tree: Path) -> None:
+    from dh import fileutils
+
     assert tree / "guide.rst" in fileutils.get_files_scandir(tree, ext=[".rst"])
     assert tree / "nested" / "child.rst" in list(fileutils.walker(tree, exts=["rst"]))
     assert tree / "nested" / "child.rst" not in list(fileutils.walker(tree, recursive=False))
 
 
 def test_file_iterator_does_not_collect_whole_tree(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dh import fileutils
     import os
 
     real_scandir = os.scandir

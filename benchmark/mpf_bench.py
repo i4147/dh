@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import argparse
-import hashlib
-import json
 from pathlib import Path
-import time
 from typing import Any
 
-from loguru import logger
 
 # Import from your mpf module (adjust import path if needed)
-from dh.jobutils import Method, MethodUnavailableError, MpfError, mpf, values
+from dh.jobutils import Method
 
 
 ALL_METHODS: list[Method] = [
@@ -29,6 +24,8 @@ ALL_METHODS: list[Method] = [
 
 def file_sha256(path: Path, buf_size: int = 262_144) -> str:
     """Compute SHA-256 hex digest of a file using a streaming buffer."""
+    import hashlib
+
     hasher = hashlib.sha256()
     with path.open("rb") as f:
         while chunk := f.read(buf_size):
@@ -54,6 +51,10 @@ def run_single_benchmark(
     mp_context: str | None,
 ) -> dict[str, Any]:
     """Run mpf for a single method and collect timing + outcome stats."""
+    import time
+    from loguru import logger
+    from dh.jobutils import MethodUnavailableError, MpfError, mpf, values
+
     t0 = time.perf_counter()
     try:
         if method in {Method.STARMAP, Method.STARMAP_ASYNC}:
@@ -113,6 +114,10 @@ def run_single_benchmark(
 
 
 def main() -> None:
+    import argparse
+    import json
+    from loguru import logger
+
     parser = argparse.ArgumentParser(description="Benchmark all mpf methods hashing files in a folder and output JSON.")
     parser.add_argument("folder", type=Path, help="Target folder path to scan and hash.")
     parser.add_argument(

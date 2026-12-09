@@ -7,20 +7,20 @@ import concurrent.futures as cf
 import contextlib
 from dataclasses import dataclass
 from enum import StrEnum
-from functools import lru_cache, partial, wraps
-import importlib.util
-import math
-import multiprocessing as mp
-import os
-import pickle
+from functools import lru_cache, partial
 import queue
-import reprlib
-import signal
-import sys
 import threading
-from threading import Event, Semaphore, Thread
-import traceback
-from typing import TYPE_CHECKING, Any, Generic, Literal, ParamSpec, Protocol, TypeAlias, TypeVar, cast
+from threading import Thread
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Generic,
+    Literal,
+    ParamSpec,
+    Protocol,
+    TypeAlias,
+    TypeVar,
+)
 
 from loguru import logger
 
@@ -82,6 +82,8 @@ class MethodUnavailableError(MpfError, RuntimeError):
 
 class TaskError(MpfError):
     def __init__(self, outcome: Outcome[Any, Any]) -> None:
+        import reprlib
+
         super().__init__(f"{reprlib.repr(outcome.item)}: {outcome.error}")
         self.outcome = outcome
 
@@ -122,6 +124,8 @@ UNPICKLED_METHODS: frozenset[Method] = frozenset({Method.THREAD, Method.JOBLIB})
 
 def values(outcomes: Iterable[Outcome[T, R]]) -> list[R]:
     """Collect successful result values, discarding failures."""
+    from typing import cast
+
     return [cast("R", outcome.value) for outcome in outcomes if outcome.ok]
 
 
@@ -161,12 +165,17 @@ def _failed(chunk: Chunk, exc: BaseException) -> list[AnyOutcome]:
 
 
 def _ignore_sigint() -> None:
+    import signal
+
     with contextlib.suppress(ValueError):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
 @lru_cache(maxsize=1)
 def _is_termux() -> bool:
+    import os
+    import sys
+
     prefix = os.environ.get("PREFIX", "")
     return (
         "TERMUX_VERSION" in os.environ
@@ -177,11 +186,16 @@ def _is_termux() -> bool:
 
 
 def _cpu_count() -> int:
+    import os
+
     counter = getattr(os, "process_cpu_count", os.cpu_count)
     return max(1, counter() or 1)
 
 
 def _resolve_mp_context(mp_context: StartMethod | None) -> Any:
+    import multiprocessing as mp
+    import os
+
     if mp_context is not None:
         return mp.get_context(mp_context)
     if os.name == "posix" and "fork" in mp.get_all_start_methods():
@@ -206,6 +220,8 @@ def _resolve_workers(method: Method, requested: int | None, total: int) -> int:
 
 
 def _resolve_chunksize(method: Method, requested: int | None, total: int, workers: int) -> int:
+    import math
+
     if requested is not None:
         if requested < 1:
             msg = "chunksize must be >= 1"
@@ -243,12 +259,16 @@ def _iter_chunks(packed: Iterable[Packed], chunksize: int) -> Iterator[Chunk]:
 
 
 def _check_available(method: Method) -> None:
+    import importlib.util
+
     if method is Method.JOBLIB and importlib.util.find_spec("joblib") is None:
         msg = "joblib is not installed (pip install 'joblib>=1.4')"
         raise MethodUnavailableError(msg)
 
 
 def _check_picklable(task: _Task, method: Method) -> None:
+    import pickle
+
     try:
         pickle.dumps(task)
     except Exception as exc:
@@ -287,6 +307,8 @@ def _run_joblib(
 
 
 def _make_executor(method: Method, workers: int, mp_ctx: Any, maxtasksperchild: int | None) -> cf.Executor:
+    import multiprocessing as mp
+
     match method:
         case Method.PROCESS:
             kwargs: dict[str, Any] = {
@@ -332,6 +354,8 @@ def _run_executor(
     max_in_flight: int,
     maxtasksperchild: int | None,
 ) -> Iterator[AnyOutcome]:
+    import math
+
     executor = _make_executor(method, workers, mp_ctx, maxtasksperchild)
     max_chunks = max(1, math.ceil(max_in_flight / max(1, chunksize)))
     pending: dict[cf.Future[list[AnyOutcome]], Chunk] = {}
@@ -546,6 +570,8 @@ def _make_progress(kind: ProgressKind | None, total: int | None, description: st
 
 
 def _log_failure(outcome: AnyOutcome) -> None:
+    import reprlib
+
     logger.error("{}: {}", reprlib.repr(outcome.item), outcome.error)
     if outcome.traceback:
         logger.debug("traceback for {}:\n{}", reprlib.repr(outcome.item), outcome.traceback)
@@ -587,6 +613,8 @@ def mpf(
     logging: bool = False,
 ) -> list[Outcome[T, R]]:
     """Execute tasks with the selected backend and collect typed success or failure outcomes."""
+    from typing import cast
+
     chosen = Method.parse(method)
     if progress not in (None, "tqdm", "rich"):
         msg = f"progress must be None, 'tqdm' or 'rich', got {progress!r}"
@@ -705,6 +733,8 @@ def join_tasks(timeout: float | None = None) -> None:
 
 def _child_entry(func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any], conn: Any) -> None:
     """Module-level process target (picklable, so it also works with spawn/forkserver)."""
+    import traceback
+
     try:
         try:
             payload: _Payload = (True, func(*args, **kwargs), None, None)
@@ -753,6 +783,9 @@ def _run_in_child(
 
 def _resolve_decorated(module: str, qualname: str) -> Callable[..., Any]:
     """Unpickle helper: return the undecorated function behind a module-level @mpf_task name."""
+    import importlib.util
+    from typing import cast
+
     obj: Any = importlib.import_module(module)
     for part in qualname.split("."):
         obj = getattr(obj, part)
@@ -768,6 +801,8 @@ class _RunnerFunc:
     """
 
     def __init__(self, func: Callable[..., Any], module: str, qualname: str) -> None:
+        from functools import wraps
+
         self._func = func
         self._module = module
         self._qualname = qualname
@@ -784,6 +819,8 @@ class TaskHandle(Generic[R]):
     """Handle for a single @mpf_task call preserving return values and exceptions."""
 
     def __init__(self, index: int, item: Any, worker: Thread | None = None) -> None:
+        from threading import Event
+
         self.index = index
         self.item = item
         self._worker = worker
@@ -805,6 +842,8 @@ class TaskHandle(Generic[R]):
         return self._outcome
 
     def result(self, timeout: float | None = None) -> R:
+        from typing import cast
+
         if not self._done.wait(timeout):
             msg = f"Task timed out after {timeout}s"
             raise TimeoutError(msg)
@@ -835,6 +874,9 @@ class _TaskRunner(Generic[P, R]):
         logging: bool = False,
         daemon: bool = False,
     ) -> None:
+        from functools import wraps
+        from threading import Semaphore
+
         wraps(func)(self)
         for name, value in (("workers", workers), ("max_in_flight", max_in_flight)):
             if value is not None and value < 1:
@@ -863,6 +905,9 @@ class _TaskRunner(Generic[P, R]):
 
     def _target(self) -> Callable[..., Any]:
         """The function to hand to other processes (picklable even when the name is shadowed)."""
+        import sys
+        from typing import cast
+
         module = getattr(self._func, "__module__", None)
         name = getattr(self._func, "__qualname__", "")
         mod = sys.modules.get(module) if module else None
@@ -872,6 +917,8 @@ class _TaskRunner(Generic[P, R]):
 
     def _supervise(self, handle: TaskHandle[R], args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
         """Worker-thread body: honours the concurrency limit, runs the call, records the outcome."""
+        import traceback
+
         outcome: Outcome[Any, R] | None = None
         try:
             with self._semaphore:  # limit applies in the parent, so it also bounds child processes
