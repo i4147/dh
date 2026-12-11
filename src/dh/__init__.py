@@ -1934,5 +1934,3 @@ def mpf_task(func: Callable[..., R] | None = None, *, daemon: bool = True ) -> C
     if func is not None:
         return decorate(func)
     return decorate
-
-
