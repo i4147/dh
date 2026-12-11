@@ -820,7 +820,7 @@ def suffix(name: str ) -> str:
 def copy(text: str ) -> bool | None:
     if text is not None:
         command = f"termux-clipboard-set {text}"
-        runcmd(command, shell=True)
+        runcmd(command, show_output=False)
         return True
     else:
         return False
@@ -1716,9 +1716,9 @@ def rainbow(txt: str ) -> None:
         console.print(tline)
 
 
-def type_writer(text: str, speed: float = 0.03, style: str = "green" ) -> None:
+def type_writer(text: str, speed: float = 0.03 ) -> None:
     for char in text:
-        console.print(char, end="", style=style)
+        print(char, end="")
         time.sleep(speed)
     print()
 
@@ -1731,7 +1731,7 @@ _BINARY_SIGS: tuple[bytes, ...] = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8
 
 
 def has_binary_extension(path: PathLike ) -> bool:
-    return Path(path).suffix[1:].lower() in BINARY_EXTS
+    return Path(path).suffix[1:].lower() in BINARY_EXT
 
 
 def _looks_binary(chunk: bytes ) -> bool:
@@ -1754,7 +1754,7 @@ def _looks_binary(chunk: bytes ) -> bool:
 
 def is_binary(path: PathLike, *, check_extensions: bool = True ) -> bool:
     p = Path(path)
-    if check_extensions and p.suffix[1:].lower() in BINARY_EXTS:
+    if check_extensions and p.suffix[1:].lower() in BINARY_EXT:
         return True
     try:
         with p.open("rb") as f:
@@ -1902,7 +1902,7 @@ class TaskHandle(Generic[R]):
     def done(self ) -> bool:
         return self._event.is_set()
 
-    def result(self, timeout: float | None = None ) -> R:
+    def result(self, timeout: float | None = None ) -> R|None:
         if not self._event.wait(timeout):
             msg = f"Task timed out after {timeout}s"
             raise TimeoutError(msg)
@@ -1936,17 +1936,3 @@ def mpf_task(func: Callable[..., R] | None = None, *, daemon: bool = True ) -> C
     return decorate
 
 
-def gather_tasks(handles: Iterable[TaskHandle[R]], *, timeout: float | None = None, on_error: str = "collect" ) -> tuple[list[R], list[TaskError]]:
-    if on_error not in ("collect", "raise"):
-        msg = f"on_error must be 'collect' or 'raise', got {on_error!r}"
-        raise ValueError(msg)
-    results: list[R] = []
-    errors: list[TaskError] = []
-    for h in handles:
-        try:
-            results.append(h.result(timeout=timeout))
-        except TaskError as exc:
-            if on_error == "raise":
-                raise
-            errors.append(exc)
-    return results, errors
