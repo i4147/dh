@@ -33,12 +33,9 @@ from threading import Event, Thread
 import time
 import traceback
 from typing import IO, Any, Callable, Final, Generic, Iterable, Literal, Sequence, TypeAlias, TypeVar, overload
-
 from rich.color import Color
 from rich.console import Console
 from rich.style import Style
-
-
 T = TypeVar("T")
 R = TypeVar("R")
 PathLike = str | os.PathLike[str]
@@ -53,9 +50,6 @@ _IN_PLACE_ERRNOS = frozenset({
     errno.ENOSYS,
     errno.EROFS,
 })
-
-
-# fmt: off
 SHEBANG_MAP: dict[str, str] = {"python": ".py", "python2": ".py", "python3": ".py", "bash": ".sh", "sh": ".sh", "zsh": ".sh", "fish": ".sh", "dash": ".sh", "ksh": ".sh", "tcsh": ".sh", "csh": ".sh", "perl": ".pl", "perl5": ".pl", "ruby": ".rb", "lua": ".lua", "tcl": ".tcl", "expect": ".exp", "awk": ".awk", "gawk": ".awk", "nawk": ".awk", "sed": ".sed", "make": ".mk", "gmake": ".mk", "node": ".js", "nodejs": ".js", "deno": ".js", "php": ".php", "php-cgi": ".php", "racket": ".rkt", "guile": ".scm", "clisp": ".lisp", "sbcl": ".lisp", "ccl": ".lisp", "octave": ".m", "Rscript": ".R", "R": ".R", "swipl": ".pl", "yap": ".pl", "ghc": ".hs", "runghc": ".hs", "erlc": ".erl", "escript": ".erl", "elixir": ".exs", "mix": ".exs", "scala": ".scala", "kotlin": ".kt", "dart": ".dart", "swift": ".swift", "crystal": ".cr", "nim": ".nim", "zig": ".zig", "v": ".v", "go": ".go", "rustc": ".rs", "cargo": ".rs", "julia": ".jl", "coffee": ".coffee", "csharp": ".cs", "dotnet": ".cs", "fsharp": ".fsx", "groovy": ".groovy", "gradle": ".gradle", "haxe": ".hx", "neko": ".neko", "valac": ".vala", "genie": ".gs", "meson": ".build", "ninja": ".ninja", "cmake": ".cmake", "qmake": ".pro", "scons": ".sconstruct", "waf": ".wscript", "autoconf": ".ac", "automake": ".am", "m4": ".m4", "bison": ".y", "yacc": ".y", "flex": ".l", "lex": ".l", "ant": ".xml", "mvn": ".xml", "sbt": ".sbt", "lein": ".clj", "boot": ".clj", "clojure": ".clj", "lisp": ".lisp", "scheme": ".scm", "chicken": ".scm", "csi": ".scm", "csc": ".scm", "bigloo": ".scm", "stklos": ".scm", "gosh": ".scm", "kawa": ".scm", "sisc": ".scm", "mit-scheme": ".scm", "tinyscheme": ".scm", "prolog": ".pl", "gprolog": ".pl", "mercury": ".m", "sqlite3": ".sql", "psql": ".sql", "mysql": ".sql", "isql": ".sql", "osql": ".sql", "tsql": ".sql", "bc": ".bc", "dc": ".dc", "factor": ".factor", "gforth": ".fs", "lush": ".lsh", "newlisp": ".lsp", "picolisp": ".lsp", "rebol": ".r", "red": ".red", "io": ".io", "self": ".self", "smalltalk": ".st", "gst": ".st", "squeak": ".st", "pharo": ".st", "cuis": ".st", "scratch": ".sb3", "pure": ".pure", "q": ".q", "k": ".k", "j": ".ijs", "apl": ".apl", "gnuapl": ".apl", "dzyn": ".dzyn", "bqn": ".bqn", "uiua": ".ua", "purescript": ".purs", "idris": ".idr", "agda": ".agda", "coq": ".v", "isabelle": ".thy", "lean": ".lean", "smt": ".smt2", "z3": ".smt2", "cvc4": ".smt2", "cvc5": ".smt2", "vampire": ".vampire", "eprover": ".eprover", "spass": ".spass", "tptp": ".tptp", "maude": ".maude", "elf": ".elf", "twelf": ".elf", "abella": ".abella", "lambda-prolog": ".lprolog", "minikanren": ".mk", "core.logic": ".clj", "datalog": ".dl", "souffle": ".dl", "clingo": ".lp", "gringo": ".lp", "dlv": ".dlv", "xsb": ".P", "eclipse": ".ecl", "sicstus": ".pl", "swi-prolog": ".pl", "yap-prolog": ".pl", "gnu-prolog": ".pl", "b-prolog": ".pl", "ciao": ".pl", "tuprolog": ".pl", "jiprolog": ".pl", "logtalk": ".lgt", "visual-prolog": ".pro", "pdc-prolog": ".pro", "amzi": ".pro", "arity": ".pro", "lpa": ".pro", "micro-prolog": ".pro", "poplog": ".pop", "pop-11": ".pop", "prolog++": ".pp", "object-prolog": ".op", "flora-2": ".flr", "er-go": ".ergo", "fril": ".fril", "godel": ".gdl", "hal": ".hal", "mozilla": ".moz", "oz": ".oz", "mz": ".mz", "scheme48": ".scm", "scsh": ".scm", "stalin": ".scm", "larceny": ".scm", "mosh": ".scm", "ypsilon": ".scm", "iron-scheme": ".scm", "sagittarius": ".scm", "foment": ".scm", "chibi": ".scm", "picrin": ".scm", "cyclone": ".scm", "gerbil": ".scm", "gambit": ".scm", "typed-racket": ".rkt", "lazy-racket": ".rkt", "frracket": ".rkt", "scribble": ".scrbl", "slideshow": ".scrbl", "pollen": ".pm", "raco": ".rkt", "planet": ".plt", "snow": ".snow"}
 BINARY_EXT: Final[frozenset[str]] = frozenset({".3ds", ".3g2", ".3ga", ".3gp", ".3gp2", ".3gpp", ".3gpp2", ".669", ".7z", ".a", ".aa", ".aac", ".aax", ".aaxc", ".ac3", ".accdb", ".ace", ".adf", ".adp", ".adts", ".aep", ".aif", ".aifc", ".aiff", ".aiffc", ".alac", ".alz", ".amr", ".ape", ".apk", ".apng", ".appimage", ".arc", ".arj", ".arrow", ".arw", ".asf", ".astc", ".au", ".avi", ".avif", ".avifs", ".avro", ".awb", ".axa", ".axv", ".bdmv", ".bik", ".bin", ".bk2", ".blend", ".bmp", ".br", ".bz2", ".bz3", ".cab", ".caf", ".cb7", ".cbr", ".cbt", ".cbz", ".cdi", ".chm", ".class", ".clpi", ".cmx", ".com", ".conda", ".cpi", ".cpio", ".cr2", ".cr3", ".cramfs", ".crw", ".cur", ".db", ".dbf", ".dcr", ".dds", ".deb", ".dff", ".dib", ".divx", ".djv", ".djvu", ".dll", ".dmg", ".dms", ".dng", ".doc", ".docm", ".docx", ".dotm", ".dotx", ".dsf", ".dts", ".dtshd", ".dv", ".dvb", ".dwg", ".dxb", ".dylib", ".elf", ".eot", ".epub", ".exe", ".exr", ".f4a", ".f4b", ".f4v", ".feather", ".fits", ".flac", ".flc", ".fli", ".flv", ".fpx", ".gba", ".gif", ".gih", ".glb", ".gsm", ".gz", ".gzip", ".h261", ".h263", ".h264", ".hdf", ".hdf5", ".hdp", ".heic", ".heif", ".hfe", ".icb", ".icns", ".ico", ".iff", ".ilbm", ".img", ".iso", ".it", ".j2c", ".j2k", ".jar", ".jfif", ".jng", ".jp2", ".jpc", ".jpe", ".jpeg", ".jpf", ".jpg", ".jpg2", ".jpgm", ".jpgv", ".jpm", ".jxl", ".jxr", ".k25", ".kar", ".kdc", ".ktx", ".ktx2", ".lbm", ".lha", ".loas", ".lrv", ".lrz", ".lwo", ".lwob", ".lz", ".lz4", ".lzh", ".lzma", ".lzo", ".m15", ".m1v", ".m2a", ".m2t", ".m2ts", ".m2v", ".m3a", ".m4a", ".m4b", ".m4p", ".m4r", ".m4v", ".mat", ".mdb", ".mdi", ".med", ".mid", ".midi", ".minipsf", ".minix", ".mj2", ".mjp2", ".mjpeg", ".mjpg", ".mk3d", ".mka", ".mks", ".mkv", ".mmr", ".mng", ".mo", ".mo3", ".mobi", ".moov", ".mov", ".movie", ".mp+", ".mp2", ".mp2a", ".mp3", ".mp4", ".mp4a", ".mp4v", ".mpe", ".mpeg", ".mpg", ".mpg4", ".mpga", ".mpls", ".mrw", ".msgpack", ".msi", ".mtm", ".mxmf", ".n64", ".nds", ".nef", ".nes", ".node", ".npy", ".npz", ".nrw", ".nsv", ".o", ".odi", ".odp", ".ods", ".odt", ".oga", ".ogg", ".ogm", ".ogv", ".onnx", ".opus", ".ora", ".orf", ".otf", ".pack", ".pages", ".pak", ".parquet", ".pcap", ".pcapng", ".pcd", ".pct", ".pcx", ".pdf", ".pef", ".pfb", ".pfr", ".pfx", ".pic", ".pickle", ".pict", ".pict1", ".pict2", ".pkl", ".png", ".potm", ".potx", ".ppt", ".pptm", ".pptx", ".psb", ".psd", ".psf", ".psflib", ".psid", ".pub", ".pya", ".pyc", ".pyo", ".pyv", ".qm", ".qcow2", ".qcp", ".qoi", ".qt", ".qtif", ".qtvr", ".ra", ".raf", ".rar", ".ras", ".raw", ".rax", ".rgb", ".rle", ".rlib", ".rmeta", ".rmi", ".rom", ".rpm", ".rv", ".rvx", ".rw2", ".rz", ".s3m", ".sav", ".saver", ".sdb", ".sfc", ".sgi", ".shada", ".shn", ".shp", ".shx", ".sid", ".slo", ".smc", ".smk", ".smv", ".snappy", ".snd", ".snf", ".snk", ".so", ".speex", ".sqlite", ".sqlite3", ".sr2", ".srf", ".sun", ".svgz", ".swf", ".swo", ".swp", ".tak", ".tar", ".tga", ".tgz", ".tif", ".tiff", ".traineddata", ".tta", ".ttc", ".ttf", ".udf", ".ufoz", ".ult", ".usdz", ".vdi", ".vhd", ".viv", ".vivo", ".vmdk", ".vsmacros", ".vob", ".voc", ".wasm", ".wav", ".wbmp", ".wdp", ".weba", ".webm", ".webp", ".whl", ".wm", ".wma", ".wmf", ".wmv", ".woff", ".woff2", ".wv", ".wvc", ".x3f", ".xcf", ".xif", ".xls", ".xlsb", ".xlsm", ".xlsx", ".xltm", ".xltx", ".xm", ".xwd", ".xz", ".z", ".zip", ".zoo", ".zst"})
 TEXT_EXT: Final[frozenset[str]] = frozenset({".adoc", ".afm", ".alias", ".ansitxt", ".api", ".applescript", ".asc", ".asciidoc", ".asdl", ".asm", ".ass", ".asx", ".atom", ".awk", ".bash", ".bat", ".bdf", ".bnf", ".bzl", ".c", ".c-diff", ".cargo", ".cbproj", ".cc", ".cfg", ".cgi", ".charsets", ".cheat", ".cjs", ".cl", ".clj", ".cljc", ".cljs", ".cmake", ".cmd", ".coffee", ".conf", ".conffiles", ".config", ".control", ".cpp", ".cppcheck", ".cs", ".csh", ".csproj", ".css", ".css_t", ".csv", ".ctypes", ".cu", ".cuh", ".cxx", ".d", ".dae", ".dart", ".def", ".deps", ".desktop", ".diff", ".docker", ".dockerfile", ".dsv", ".dxf", ".edn", ".el", ".elv", ".ent", ".env.example", ".env.local", ".eps", ".epsf", ".epsi", ".erl", ".ex", ".exs", ".f", ".f03", ".f08", ".f77", ".f90", ".f95", ".faq", ".fb2", ".fish", ".flow", ".gemspec", ".geojson", ".gep", ".githook", ".glade", ".glsl", ".go", ".gpl", ".gql", ".gradle", ".graphql", ".gresource", ".groovy", ".gyp", ".gypi", ".h", ".hbs", ".hh", ".hhc", ".hhp", ".hint", ".hpp", ".hpp11", ".hrl", ".htm", ".html", ".html_t", ".hxx", ".ics", ".inc", ".info", ".info-1", ".info-2", ".info-3", ".ini", ".ipynb", ".ispc", ".its", ".java", ".jinja", ".jinja2", ".jl", ".js", ".js_t", ".json", ".json-tmlanguage", ".json5", ".jsonc", ".jsonl", ".jst", ".jsx", ".jwt", ".jy", ".keymap", ".kml", ".kt", ".kts", ".kv", ".l", ".la", ".lark", ".latex", ".less", ".lisp", ".list", ".ll", ".lock", ".log", ".lst", ".ltx", ".lua", ".m", ".m3u", ".m3u8", ".m4", ".make", ".makefile", ".markdown", ".markdown-it", ".maven", ".md", ".mdown", ".me", ".menu", ".metainfo", ".mhtml", ".mjs", ".mkd", ".mkdn", ".ml", ".mli", ".mll", ".mly", ".mm", ".modulemap", ".mypy.ini", ".nanorc", ".ndjson", ".nim", ".nims", ".ninja", ".nix", ".nu", ".opts", ".org", ".pas", ".patch", ".patches", ".pc", ".pem", ".pfa", ".php", ".php3", ".php4", ".php5", ".phtml", ".pl", ".pm", ".pnpmfile.cjs", ".po", ".pod", ".policy", ".postinst", ".postrm", ".prf", ".pri", ".pro", ".prop", ".properties", ".props", ".proto", ".ps", ".ps1", ".pxd", ".pxi", ".py", ".pyf", ".pygments", ".pyi", ".pyw", ".pyx", ".qdoc", ".qdocconf", ".qdocinc", ".qhcp", ".qhp", ".ql", ".qml", ".qmltypes", ".qph", ".qrc", ".r", ".rake", ".rb", ".rc", ".rej", ".rest", ".restructuredtext", ".rnc", ".rng", ".ron", ".rs", ".rss", ".rst", ".rtf", ".ru", ".s", ".sage", ".sass", ".sc", ".scala", ".scfg", ".scm", ".scons", ".scpls", ".scss", ".sed", ".service", ".settings", ".sfd", ".sgml", ".sh", ".sha256sum", ".shell", ".sip", ".sip5", ".sln", ".snippets", ".spec", ".sql", ".srt", ".ss", ".stderr", ".storyboard", ".sty", ".stylus", ".sum", ".svg", ".swg", ".swift", ".syntax", ".t", ".tab", ".tac", ".tag", ".targets", ".tcc", ".tcl", ".tcsh", ".td", ".template", ".tex", ".text", ".textile", ".theme", ".thrift", ".tmlanguage", ".tmpl", ".tmtheme", ".toml", ".tpl", ".tsv", ".tsx", ".ttx", ".txt", ".typed", ".ui", ".uri", ".v", ".valgrindrc", ".vapi", ".vb", ".vbs", ".vcf", ".vcxproj", ".vcxproj.filters", ".version", ".vim", ".vlc", ".wax", ".webmanifest", ".wmx", ".wvx", ".xbm", ".xclangspec", ".xcscheme", ".xcsettings", ".xdy", ".xhtml", ".xml", ".xpm", ".xresources", ".xsd", ".xsl", ".xslt", ".xyz", ".y", ".yaml", ".yml", ".yy", ".zathurarc", ".zig", ".zsh"})
@@ -113,23 +107,26 @@ _CTRL_RE = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")
 _FORBIDDEN_CHARS = frozenset("/\x00")
 _UTF8_INC = codecs.getincrementaldecoder("utf-8")
 class ReportGenerator:
-    def __init__(self, title: str = "Report", width: int = 60 ) -> None:
+    def __init__(self, title: str = "Report", width: int = 60) -> None:
         self.title: str = title
         self.width: int = width
         self.items: list[ReportItem] = []
         self.stats: defaultdict[str, int] = defaultdict(int)
-    def add_item(self, item: ReportItem ) -> None:
+    def add_item(self, item: ReportItem) -> None:
         self.items.append(item)
         self.stats[item.category] += 1
-    def add_stat(self, key: str, value: int ) -> None:
+    def add_stat(self, key: str, value: int) -> None:
         self.stats[key] = value
-    def _print_header(self ) -> None:
+    def _print_header(self) -> None:
         bar = "═" * self.width
         print(
-            f"\n{BOLD}{CYAN}{bar}{RESET}\n"            f"{BOLD}{CYAN}║{RESET}{self.title.center(self.width - 2)}{BOLD}{CYAN}║{RESET}\n"
+            f"\n{BOLD}{CYAN}{bar}{RESET}\n"
+            f"{BOLD}{CYAN}║{RESET}{self.title.center(self.width - 2)}{BOLD}{CYAN}║{RESET}\n"
             f"{BOLD}{CYAN}{bar}{RESET}"
         )
-    def _print_category_summary(self, category: str, items: list[ReportItem], color: str, symbol: str, show_all: bool = False ) -> None:
+    def _print_category_summary(
+        self, category: str, items: list[ReportItem], color: str, symbol: str, show_all: bool = False
+    ) -> None:
         if not items:
             return
         shown = items if show_all else items[:5]
@@ -141,7 +138,7 @@ class ReportGenerator:
         if len(items) > len(shown):
             out.append(f"  {DIM}... and {len(items) - len(shown)} more{RESET}")
         print("\n".join(out))
-    def print_report(self, show_all: bool = False, sort_by: str = "path" ) -> None:
+    def print_report(self, show_all: bool = False, sort_by: str = "path") -> None:
         self._print_header()
         if sort_by == "path":
             self.items.sort(key=lambda x: x.path)
@@ -149,7 +146,13 @@ class ReportGenerator:
             self.items.sort(key=lambda x: x.category)
         elif sort_by == "time":
             self.items.sort(key=lambda x: x.timestamp)
-        styles: dict[str, tuple[str, str]] = {"success": (GREEN, "✓"), "binary": (YELLOW, "⊘"), "warning": (YELLOW, "⚠"), "error": (RED, "✗"), "info": (CYAN, "ℹ")}
+        styles: dict[str, tuple[str, str]] = {
+            "success": (GREEN, "✓"),
+            "binary": (YELLOW, "⊘"),
+            "warning": (YELLOW, "⚠"),
+            "error": (RED, "✗"),
+            "info": (CYAN, "ℹ"),
+        }
         buckets: dict[str, list[ReportItem]] = {k: [] for k in styles}
         for item in self.items:
             bucket = buckets.get(item.category)
@@ -160,7 +163,7 @@ class ReportGenerator:
                 color, symbol = styles[category]
                 self._print_category_summary(category, items, color, symbol, show_all)
         self._print_summary()
-    def _print_summary(self ) -> None:
+    def _print_summary(self) -> None:
         line = f"{BOLD}{CYAN}{'─' * self.width}{RESET}"
         out = [f"\n{line}", f"{BOLD}Summary:{RESET}"]
         for key, value in sorted(self.stats.items()):
@@ -168,7 +171,7 @@ class ReportGenerator:
                 out.append(f"  {key.replace('_', ' ').title():.<30} {BOLD}{value:,}{RESET}")
         out.append(f"{line}\n")
         print("\n".join(out))
-    def export_to_file(self, filepath: Path, file_format: str = "text" ) -> None:
+    def export_to_file(self, filepath: Path, file_format: str = "text") -> None:
         from datetime import datetime
         filepath = Path(filepath)
         if file_format == "text":
@@ -195,7 +198,7 @@ class ReportItem:
     message: str = ""
     details: dict[str, Any] = field(default_factory=dict)
     timestamp: float = field(default_factory=time.time)
-def _check_binary_chunk(chunk: bytes ) -> bool:
+def _check_binary_chunk(chunk: bytes) -> bool:
     n = len(chunk)
     if not n:
         return False
@@ -209,23 +212,23 @@ def _check_binary_chunk(chunk: bytes ) -> bool:
         except UnicodeDecodeError:
             pass
     return len(chunk.translate(None, _NON_PRINTABLE)) / n < 0.7
-def _check_part(value: str, label: str ) -> None:
+def _check_part(value: str, label: str) -> None:
     if any(c in _FORBIDDEN_CHARS for c in value):
         msg = f"{label} contains a path separator or NUL byte"
         raise ValueError(msg)
-def _exepath(cmd: str ) -> Path | None:
+def _exepath(cmd: str) -> Path | None:
     import os
     for p in os.environ["PATH"].split(os.pathsep):
         fullp = Path(p) / cmd
         if os.access(fullp, os.X_OK):
             return fullp
     return None
-def _finish_lines(text: str, keep_ends: bool ) -> list[str]:
+def _finish_lines(text: str, keep_ends: bool) -> list[str]:
     lines = text.splitlines(keepends=keep_ends)
     if lines and not lines[-1].endswith(("\n", "\r\n", "\r")) and text.endswith("\n"):
         lines.append("")
     return lines
-def _is_python_script(path: Path ) -> bool:
+def _is_python_script(path: Path) -> bool:
     if path.suffix == ".py":
         return True
     if path.suffix:
@@ -243,7 +246,7 @@ def _iter_dists() -> Iterator[tuple[str, str | None]]:
         name = meta["Name"]
         if name:
             yield normalize_name(name), meta["Version"]
-def append_text(path: str | Path, content: str, encoding: str = "utf-8" ) -> bool:
+def append_text(path: str | Path, content: str, encoding: str = "utf-8") -> bool:
     path = Path(path)
     try:
         if path.is_symlink() or path.is_dir():
@@ -256,11 +259,11 @@ def append_text(path: str | Path, content: str, encoding: str = "utf-8" ) -> boo
         return True
     except (OSError, ValueError):
         return False
-def clean_fname(path: Path ) -> Path:
+def clean_fname(path: Path) -> Path:
     stem, suffix_ = split_name(path.name)
     cleaned = _COUNTER_RE.sub("", stem) or stem
     return path.with_name(cleaned + suffix_)
-def clean_terminal_transcript(text: str ) -> str:
+def clean_terminal_transcript(text: str) -> str:
     text = _ANSI_RE.sub("", text)
     prev = None
     while prev != text:
@@ -273,7 +276,7 @@ def clean_terminal_transcript(text: str ) -> str:
     text = "\n".join(ln.rstrip() for ln in text.split("\n"))
     text = re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
     return text
-def collect_tree(src_dir: Path ) -> tuple[list[Path], list[Path]]:
+def collect_tree(src_dir: Path) -> tuple[list[Path], list[Path]]:
     import os
     dirs_out: list[Path] = []
     files_out: list[Path] = []
@@ -287,9 +290,9 @@ def collect_tree(src_dir: Path ) -> tuple[list[Path], list[Path]]:
     except OSError:
         pass
     return dirs_out, files_out
-def contains_asian(text: str ) -> bool:
+def contains_asian(text: str) -> bool:
     return bool(TARGET_SCRIPTS.search(text))
-def format_time(t: float ) -> str:
+def format_time(t: float) -> str:
     if t <= 0:
         return "0s"
     if t < 1:
@@ -320,7 +323,7 @@ def format_time(t: float ) -> str:
             parts.append(f"{m}m")
         return ", ".join(parts)
     return f"{t / 2592000:.2f} months"
-def fsz(n: float, rounded: bool = False ) -> str:
+def fsz(n: float, rounded: bool = False) -> str:
     if n is None:
         msg = "n must be a float or int"
         raise ValueError(msg)
@@ -337,13 +340,13 @@ def fsz(n: float, rounded: bool = False ) -> str:
     if rounded:
         return f"{round(value / (1 << (10 * i)))} {units[i][0]}"
     return f"{sign} {value / (1 << (10 * i)):.2f} {units[i]}"
-def get_dirs(path: str | Path ) -> list[Path]:
+def get_dirs(path: str | Path) -> list[Path]:
     return get_files(path, dirs_only=True)
 @overload
-def get_file_age(path: str | Path, str_mode: Literal[False] = False ) -> float: ...
+def get_file_age(path: str | Path, str_mode: Literal[False] = False) -> float: ...
 @overload
-def get_file_age(path: str | Path, str_mode: Literal[True] ) -> str: ...
-def get_file_age(path: str | Path, str_mode: bool = False ) -> float | str:
+def get_file_age(path: str | Path, str_mode: Literal[True]) -> str: ...
+def get_file_age(path: str | Path, str_mode: bool = False) -> float | str:
     import stat
     import time
     try:
@@ -365,9 +368,23 @@ def get_file_age(path: str | Path, str_mode: bool = False ) -> float | str:
         if value:
             parts.append(f"{value} {name}")
     return ", ".join(parts) if parts else "0 sec"
-def get_files(path: str | Path, ext: list[str] | None = None, nobinary: bool = False, pyfiles: bool = False, skip_dirs: set[str] | None = None, dirs_only: bool = False ) -> list[Path]:
+def get_files(
+    path: str | Path,
+    ext: list[str] | None = None,
+    nobinary: bool = False,
+    pyfiles: bool = False,
+    skip_dirs: set[str] | None = None,
+    dirs_only: bool = False,
+) -> list[Path]:
     return sorted(get_filez(path, ext, nobinary, pyfiles, skip_dirs, dirs_only))
-def get_filez(path: str | Path, ext: list[str] | None = None, nobinary: bool = False, pyfiles: bool = False, skip_dirs: set[str] | None = None, dirs_only: bool = False ) -> Generator[Path, None, None]:
+def get_filez(
+    path: str | Path,
+    ext: list[str] | None = None,
+    nobinary: bool = False,
+    pyfiles: bool = False,
+    skip_dirs: set[str] | None = None,
+    dirs_only: bool = False,
+) -> Generator[Path, None, None]:
     root = Path(path)
     skipped = SKIP_DIRS if skip_dirs is None else skip_dirs
     suffixes = tuple("." + suffix_.lstrip(".").lower() for suffix_ in ext or [])
@@ -392,11 +409,21 @@ def get_installed_packages() -> dict[str, str]:
 @functools.cache
 def get_installed_pkgs() -> list[str]:
     return sorted(name for name, _ in _iter_dists())
-def get_nobinary(path: str | Path ) -> list[Path]:
+def get_nobinary(path: str | Path) -> list[Path]:
     return get_files(path, nobinary=True)
-def get_pyfiles(path: str | Path ) -> list[Path]:
+def get_pyfiles(path: str | Path) -> list[Path]:
     return get_files(path, pyfiles=True)
-def get_random_filename(length: int = 10, ext: str = "", *, prefix: str = "", suffix: str = "", alphabet: str = DEFAULT_ALPHABET, directory: Path | None = None, unique_against: Path | Collection[str] | None = None, max_attempts: int = 100 ) -> Path:
+def get_random_filename(
+    length: int = 10,
+    ext: str = "",
+    *,
+    prefix: str = "",
+    suffix: str = "",
+    alphabet: str = DEFAULT_ALPHABET,
+    directory: Path | None = None,
+    unique_against: Path | Collection[str] | None = None,
+    max_attempts: int = 100,
+) -> Path:
     from secrets import choice
     if not alphabet:
         msg = "alphabet must not be empty"
@@ -410,7 +437,7 @@ def get_random_filename(length: int = 10, ext: str = "", *, prefix: str = "", su
     ext = ext.lstrip(".")
     for value, label in ((prefix, "prefix"), (suffix, "suffix"), (ext, "ext")):
         _check_part(value, label)
-    def is_taken(name: str ) -> bool:
+    def is_taken(name: str) -> bool:
         if unique_against is None:
             return False
         if isinstance(unique_against, Path):
@@ -425,7 +452,7 @@ def get_random_filename(length: int = 10, ext: str = "", *, prefix: str = "", su
             return Path(directory or "") / name
     msg = f"no unique name found after {max_attempts} attempts"
     raise RuntimeError(msg)
-def get_sha256(path: str | Path, chunk_size: int = 65536 ) -> str:
+def get_sha256(path: str | Path, chunk_size: int = 65536) -> str:
     import hashlib
     path = Path(path)
     h = hashlib.sha256()
@@ -433,7 +460,7 @@ def get_sha256(path: str | Path, chunk_size: int = 65536 ) -> str:
         for chunk in iter(lambda: f.read(chunk_size), b""):
             h.update(chunk)
     return h.hexdigest()
-def gsz(path: str | Path ) -> int:
+def gsz(path: str | Path) -> int:
     import os
     import stat
     path = Path(path)
@@ -464,19 +491,19 @@ def gsz(path: str | Path ) -> int:
         except OSError:
             continue
     return total
-def is_git_repo(path: str | Path ) -> bool:
+def is_git_repo(path: str | Path) -> bool:
     try:
         target_dir = Path(path).expanduser().resolve()
         return target_dir.is_dir() and (target_dir / ".git").is_dir()
     except (PermissionError, OSError):
         return False
-def is_image(path: str | Path ) -> bool:
+def is_image(path: str | Path) -> bool:
     path = Path(path)
     try:
         return path.suffix.lower() in IMAGE_EXT and path.is_file()
     except (OSError, ValueError):
         return False
-def is_python_file(path: str | Path ) -> bool:
+def is_python_file(path: str | Path) -> bool:
     import stat
     path = Path(path)
     try:
@@ -502,7 +529,7 @@ def is_python_file(path: str | Path ) -> bool:
         return True
     except Exception:
         return False
-def is_text_file(path: str | Path ) -> bool:
+def is_text_file(path: str | Path) -> bool:
     import stat
     path = Path(path)
     try:
@@ -528,7 +555,7 @@ def is_text_file(path: str | Path ) -> bool:
         msg = f"Error checking file {path}: {e}"
         raise RuntimeError(msg) from e
     return not _check_binary_chunk(chunk)
-def is_valid_url(url: str | None ) -> bool:
+def is_valid_url(url: str | None) -> bool:
     from urllib.parse import urlsplit
     if not url:
         return False
@@ -539,12 +566,14 @@ def is_valid_url(url: str | None ) -> bool:
     if not parsed_url.scheme or parsed_url.scheme not in PROTOCOLS:
         return False
     return not (len(parsed_url.netloc) < 5 or (parsed_url.netloc.startswith("www.") and len(parsed_url.netloc) < 8))
-def is_within(child_path: str | Path, parent_path: str | Path ) -> bool:
+def is_within(child_path: str | Path, parent_path: str | Path) -> bool:
     try:
         return Path(child_path).resolve().is_relative_to(Path(parent_path).resolve())
     except (OSError, ValueError):
         return False
-def iter_entries(root: Path, *, skip_dirs: Collection[str] = SKIP_DIRS, hidden: bool = False, recursive: bool = True ) -> Iterator[tuple[Path, bool]]:
+def iter_entries(
+    root: Path, *, skip_dirs: Collection[str] = SKIP_DIRS, hidden: bool = False, recursive: bool = True
+) -> Iterator[tuple[Path, bool]]:
     import os
     import stat
     mode = root.lstat().st_mode
@@ -573,7 +602,14 @@ def iter_entries(root: Path, *, skip_dirs: Collection[str] = SKIP_DIRS, hidden: 
                 yield candidate, is_dir
                 if is_dir and recursive:
                     pending.append(candidate)
-def iter_files(root: Path, exts: set[str] | frozenset[str] | None = None, ends: tuple[str, ...] | None = None, hidden: bool = True, lower: bool = False, prune: bool = True ) -> Iterator[Path]:
+def iter_files(
+    root: Path,
+    exts: set[str] | frozenset[str] | None = None,
+    ends: tuple[str, ...] | None = None,
+    hidden: bool = True,
+    lower: bool = False,
+    prune: bool = True,
+) -> Iterator[Path]:
     try:
         for candidate, is_dir in iter_entries(root, skip_dirs=SKIP_DIRS if prune else (), hidden=hidden):
             if is_dir:
@@ -587,7 +623,7 @@ def iter_files(root: Path, exts: set[str] | frozenset[str] | None = None, ends: 
             yield candidate
     except OSError:
         return
-def iter_lines(path: str | Path, keep_ends: bool = True ) -> Iterator[str]:
+def iter_lines(path: str | Path, keep_ends: bool = True) -> Iterator[str]:
     with Path(path).open("rb") as f:
         for i, raw in enumerate(f):
             if i == 0 and raw.startswith(_UTF8_BOM):
@@ -595,14 +631,14 @@ def iter_lines(path: str | Path, keep_ends: bool = True ) -> Iterator[str]:
             if not keep_ends:
                 raw = raw.removesuffix(b"\r\n").removesuffix(b"\n")
             yield raw.decode("utf-8", errors="replace")
-def read_lines(path: str | Path, ke: bool = True ) -> list[str]:
+def read_lines(path: str | Path, ke: bool = True) -> list[str]:
     from loguru import logger
     try:
         return list(iter_lines(path, ke))
     except OSError as exc:
         logger.warning("Failed to read {}: {}", path, exc)
         return []
-def remove_blank_lines(text: str ) -> str:
+def remove_blank_lines(text: str) -> str:
     out: list[str] = []
     prev_blank = False
     for line in text.splitlines(keepends=True):
@@ -612,14 +648,14 @@ def remove_blank_lines(text: str ) -> str:
         out.append(line)
         prev_blank = blank
     return "".join(out)
-def require_dir(path: Path ) -> None:
+def require_dir(path: Path) -> None:
     if not path.exists():
         msg = f"Path does not exist: {path}"
         raise FileNotFoundError(msg)
     if not path.is_dir():
         msg = f"Path is not a directory: {path}"
         raise NotADirectoryError(msg)
-def reverse_dict(input_dict: dict[Any, Any] ) -> dict[Any, Any]:
+def reverse_dict(input_dict: dict[Any, Any]) -> dict[Any, Any]:
     values = list(input_dict.values())
     if len(set(values)) == len(values):
         return {v: k for k, v in input_dict.items()}
@@ -627,7 +663,7 @@ def reverse_dict(input_dict: dict[Any, Any] ) -> dict[Any, Any]:
     for k, v in input_dict.items():
         rev[v].append(k)
     return dict(rev)
-def rrs(path: str | Path, before: float, after: float ) -> None:
+def rrs(path: str | Path, before: float, after: float) -> None:
     p = Path(path)
     saved = before - after
     if not saved:
@@ -639,7 +675,14 @@ def rrs(path: str | Path, before: float, after: float ) -> None:
             f"{GREEN}{before}->{after} = {sign} {BLUE}{fsz(saved)} {RESET} {DIM}|{RESET} {CYAN}{ratio:.1f}{DIM}%{RESET}"
         )
     print(f"{BLUE}{p.name} {RESET} {DIM}|{RESET} {msg}\n")
-def runcmd(cmd: Sequence[str], show_output: bool = True, timeout: float | None = None, stdin: str | bytes | None = None, cwd: str | Path | None = None, env: Mapping[str, str] | None = None ) -> tuple[int, str, str]:
+def runcmd(
+    cmd: Sequence[str],
+    show_output: bool = True,
+    timeout: float | None = None,
+    stdin: str | bytes | None = None,
+    cwd: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[int, str, str]:
     import os
     import subprocess
     if isinstance(cmd, (str, bytes)):
@@ -669,13 +712,13 @@ def runcmd(cmd: Sequence[str], show_output: bool = True, timeout: float | None =
                 msg = "env keys and values must be strings"
                 raise TypeError(msg)
     command: list[str] = list(cmd)
-    def decode_output(data: bytes | str | None ) -> str:
+    def decode_output(data: bytes | str | None) -> str:
         if data is None:
             return ""
         if isinstance(data, str):
             return clean_terminal_transcript(data) if data else ""
         return clean_terminal_transcript(data.decode("utf-8", errors="replace")) if data else ""
-    def emit(stdout: str, stderr: str ) -> None:
+    def emit(stdout: str, stderr: str) -> None:
         import sys
         if not show_output:
             return
@@ -685,11 +728,18 @@ def runcmd(cmd: Sequence[str], show_output: bool = True, timeout: float | None =
         if stderr:
             sys.stderr.write(stderr)
             sys.stderr.flush()
-    def fail(code: int, message: str ) -> tuple[int, str, str]:
+    def fail(code: int, message: str) -> tuple[int, str, str]:
         message = clean_terminal_transcript(message)
         emit("", message)
         return (code, "", message)
-    run_kwargs: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "timeout": timeout, "check": False, "text": False, "cwd": cwd}
+    run_kwargs: dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "timeout": timeout,
+        "check": False,
+        "text": False,
+        "cwd": cwd,
+    }
     if env is not None:
         run_kwargs["env"] = {**os.environ, **env}
     if stdin is None:
@@ -717,13 +767,13 @@ def runcmd(cmd: Sequence[str], show_output: bool = True, timeout: float | None =
     stderr = decode_output(result.stderr)
     emit(stdout, stderr)
     return (result.returncode, stdout, stderr)
-def should_skip(path: str | Path ) -> bool:
+def should_skip(path: str | Path) -> bool:
     path = Path(path)
     try:
         return path.is_symlink() or not SKIP_DIRS.isdisjoint(path.parts)
     except OSError:
         return False
-def unique_path(path: Path | str ) -> Path:
+def unique_path(path: Path | str) -> Path:
     path = clean_fname(Path(path))
     try:
         if not path.exists():
@@ -741,9 +791,9 @@ def unique_path(path: Path | str ) -> Path:
         except OSError:
             return candidate
         counter += 1
-def walk_files(path: str | Path, ext: list[str] | None = None ) -> list[Path]:
+def walk_files(path: str | Path, ext: list[str] | None = None) -> list[Path]:
     return list(iter_files(Path(path), set(ext) if ext is not None else None))
-def walk_paths(inputs: str | Path | list[str | Path], ext: list[str] | None = None ) -> Iterator[Path]:
+def walk_paths(inputs: str | Path | list[str | Path], ext: list[str] | None = None) -> Iterator[Path]:
     if isinstance(inputs, (str, Path)):
         inputs = [inputs]
     exts = set(ext) if ext is not None else None
@@ -769,7 +819,9 @@ def walk_paths(inputs: str | Path | list[str | Path], ext: list[str] | None = No
                         yield from iter_files(matched, exts)
         except (OSError, ValueError):
             continue
-def walker(path: str | Path, recursive: bool = True, exts: list[str] | None = None, skip_dirs: Collection[str] = SKIP_DIRS ) -> Iterator[Path]:
+def walker(
+    path: str | Path, recursive: bool = True, exts: list[str] | None = None, skip_dirs: Collection[str] = SKIP_DIRS
+) -> Iterator[Path]:
     root = Path(path)
     try:
         if not root.is_dir():
@@ -785,9 +837,9 @@ def walker(path: str | Path, recursive: bool = True, exts: list[str] | None = No
                 yield candidate
     except OSError:
         return
-def walkfiles(path: str | Path, ext: list[str] | None = None ) -> Iterator[Path]:
+def walkfiles(path: str | Path, ext: list[str] | None = None) -> Iterator[Path]:
     return iter_files(Path(path), set(ext) if ext is not None else None)
-def write_text_file(path: str | Path, data: str, overwrite: bool = False ) -> bool:
+def write_text_file(path: str | Path, data: str, overwrite: bool = False) -> bool:
     if not isinstance(data, str):
         return False
     path = Path(path)
@@ -799,14 +851,14 @@ def write_text_file(path: str | Path, data: str, overwrite: bool = False ) -> bo
         return True
     except (OSError, ValueError):
         return False
-def split_name(name: str ) -> tuple[str, str]:
+def split_name(name: str) -> tuple[str, str]:
     i = name.find(".", 1)
     return (name, "") if i < 0 else (name[:i], name[i:])
-def normalize_name(name: str ) -> str:
+def normalize_name(name: str) -> str:
     return _NORMALIZE_RE.sub("-", name).lower()
-def normalize_filename(path: str | Path ) -> str:
+def normalize_filename(path: str | Path) -> str:
     return str(path).translate(_FILENAME_TABLE)
-def normalize_path(path: str | Path ) -> Path:
+def normalize_path(path: str | Path) -> Path:
     try:
         s = str(path)
         if EMULATED in s:
@@ -814,10 +866,10 @@ def normalize_path(path: str | Path ) -> Path:
         return Path(path).resolve()
     except (OSError, ValueError):
         return Path(path)
-def suffix(name: str ) -> str:
+def suffix(name: str) -> str:
     i = name.rfind(".")
     return name[i:] if 0 < i < len(name) - 1 else ""
-def copy(text: str ) -> bool | None:
+def copy(text: str) -> bool | None:
     if text is not None:
         command = f"termux-clipboard-set {text}"
         runcmd(command, show_output=False)
@@ -830,21 +882,11 @@ def paste():
     command = f"termux-clipboard-get"
     _, txt, _ = runcmd(command, show_output=False)
     return txt
-
-
 class _Unset:
     __slots__ = ()
-    def __repr__(self ) -> str:
+    def __repr__(self) -> str:
         return "<UNSET>"
-
-
 _UNSET = _Unset()
-
-
-# =====================================================================
-# atomic file I/O
-# =====================================================================
-
 @dataclass
 class WriteResult:
     path: Path
@@ -857,12 +899,9 @@ class WriteResult:
     error: BaseException | None = None
     used_in_place_fallback: bool = False
     elapsed: float = 0.0
-
-    def __bool__(self ) -> bool:
+    def __bool__(self) -> bool:
         return not self.failed
-
-
-def _encode(text: str, encoding: str, errors: str, bom: bool ) -> bytes:
+def _encode(text: str, encoding: str, errors: str, bom: bool) -> bytes:
     if bom:
         try:
             codecs.lookup(encoding + "-sig")
@@ -871,15 +910,11 @@ def _encode(text: str, encoding: str, errors: str, bom: bool ) -> bytes:
             if codecs.lookup(encoding).name == "utf-8":
                 encoding = "utf-8-sig"
     return text.encode(encoding, errors)
-
-
-def _apply_newline(text: str, newline: str | None ) -> str:
+def _apply_newline(text: str, newline: str | None) -> str:
     if not newline:
         return text
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", newline)
-
-
-def _json_default(obj: Any ) -> Any:
+def _json_default(obj: Any) -> Any:
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
         return dataclasses.asdict(obj)
     if isinstance(obj, (set, frozenset)):
@@ -891,33 +926,27 @@ def _json_default(obj: Any ) -> Any:
         return iso()
     msg = f"Cannot serialize {type(obj).__name__}"
     raise TypeError(msg)
-
-
-def _make_json_default(user: Callable[[Any], Any] | None ) -> Callable[[Any], Any]:
+def _make_json_default(user: Callable[[Any], Any] | None) -> Callable[[Any], Any]:
     if user is None:
         return _json_default
-    def composed(obj: Any ) -> Any:
+    def composed(obj: Any) -> Any:
         try:
             return user(obj)
         except TypeError:
             return _json_default(obj)
     return composed
-
-
-def _serialize(data: Any, fmt: str | None, opts: dict[str, Any] ) -> bytes:
+def _serialize(data: Any, fmt: str | None, opts: dict[str, Any]) -> bytes:
     encoding = opts.get("encoding", "utf-8")
     errors = opts.get("errors", "strict")
     newline = opts.get("newline")
     trailing_newline = opts.get("trailing_newline", True)
     bom = opts.get("bom", False)
-
     if opts.get("serializer"):
         b = opts["serializer"](data)
         if not isinstance(b, _RAW):
             msg = "serializer must return bytes-like"
             raise TypeError(msg)
         return bytes(b)
-
     if fmt is None:
         if isinstance(data, _RAW):
             return bytes(data)
@@ -927,7 +956,6 @@ def _serialize(data: Any, fmt: str | None, opts: dict[str, Any] ) -> bytes:
                 text += "\n"
             return _encode(_apply_newline(text, newline), encoding, errors, bom)
         fmt = "json"
-
     if fmt == "bytes":
         if not isinstance(data, _RAW):
             msg = f"format='bytes' requires bytes-like, got {type(data).__name__}"
@@ -942,7 +970,12 @@ def _serialize(data: Any, fmt: str | None, opts: dict[str, Any] ) -> bytes:
             text += "\n"
         return _encode(_apply_newline(text, newline), encoding, errors, bom)
     if fmt == "json":
-        kwargs: dict[str, Any] = {"indent": opts.get("indent", 2), "sort_keys": opts.get("sort_keys", False), "ensure_ascii": opts.get("ensure_ascii", False), "default": _make_json_default(opts.get("json_default"))}
+        kwargs: dict[str, Any] = {
+            "indent": opts.get("indent", 2),
+            "sort_keys": opts.get("sort_keys", False),
+            "ensure_ascii": opts.get("ensure_ascii", False),
+            "default": _make_json_default(opts.get("json_default")),
+        }
         kwargs.update(opts.get("json_kwargs") or {})
         text = json.dumps(data, **kwargs)
         if trailing_newline:
@@ -970,9 +1003,7 @@ def _serialize(data: Any, fmt: str | None, opts: dict[str, Any] ) -> bytes:
         return msgpack.packb(data, use_bin_type=True)
     msg = f"Unknown format: {fmt!r}"
     raise ValueError(msg)
-
-
-def _compress(data: bytes, compression: str, level: int | None ) -> bytes:
+def _compress(data: bytes, compression: str, level: int | None) -> bytes:
     if compression == "gzip":
         return gzip.compress(data, compresslevel=level if level is not None else 9, mtime=0)
     if compression == "bz2":
@@ -984,9 +1015,7 @@ def _compress(data: bytes, compression: str, level: int | None ) -> bytes:
         return zstd.ZstdCompressor(level=level if level is not None else 3).compress(data)
     msg = f"Unknown compression: {compression!r}"
     raise ValueError(msg)
-
-
-def _decompress(data: bytes, compression: str ) -> bytes:
+def _decompress(data: bytes, compression: str) -> bytes:
     if compression == "gzip":
         return gzip.decompress(data)
     if compression == "bz2":
@@ -998,18 +1027,14 @@ def _decompress(data: bytes, compression: str ) -> bytes:
         return zstd.ZstdDecompressor().decompress(data)
     msg = f"Unknown compression: {compression!r}"
     raise ValueError(msg)
-
-
-def _do_sync(fd: int, sync: str ) -> None:
+def _do_sync(fd: int, sync: str) -> None:
     if sync == "none":
         return
     if sync == "fdatasync" and hasattr(os, "fdatasync"):
         os.fdatasync(fd)
     else:
         os.fsync(fd)
-
-
-def _fsync_dir(directory: Path ) -> None:
+def _fsync_dir(directory: Path) -> None:
     if os.name != "posix":
         return
     with contextlib.suppress(OSError):
@@ -1018,9 +1043,7 @@ def _fsync_dir(directory: Path ) -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
-
-
-def _in_android_shared(path: Path ) -> bool:
+def _in_android_shared(path: Path) -> bool:
     for root in _ANDROID_ROOTS:
         rn = os.path.normpath(root)
         try:
@@ -1029,9 +1052,9 @@ def _in_android_shared(path: Path ) -> bool:
         except ValueError:
             pass
     return False
-
-
-def _resolve_mode(mode: int | None, mode_from: PathLike | None, existing: os.stat_result | None, preserve_mode: bool ) -> int | None:
+def _resolve_mode(
+    mode: int | None, mode_from: PathLike | None, existing: os.stat_result | None, preserve_mode: bool
+) -> int | None:
     if mode is not None:
         return mode
     if mode_from is not None:
@@ -1039,9 +1062,7 @@ def _resolve_mode(mode: int | None, mode_from: PathLike | None, existing: os.sta
     if preserve_mode and existing is not None:
         return stat.S_IMODE(existing.st_mode)
     return None
-
-
-def _replace(tmp: Path, target: Path, *, exclusive: bool, retry: int, retry_delay: float ) -> None:
+def _replace(tmp: Path, target: Path, *, exclusive: bool, retry: int, retry_delay: float) -> None:
     attempts = max(1, retry + 1)
     for attempt in range(1, attempts + 1):
         try:
@@ -1055,9 +1076,24 @@ def _replace(tmp: Path, target: Path, *, exclusive: bool, retry: int, retry_dela
             time.sleep(retry_delay * attempt)
         else:
             return
-
-
-def _replace_atomic(target: Path, payload: bytes, *, existing: os.stat_result | None, mode: int | None, tmp_dir: PathLike | None, fallback: bool, fsync: bool, sync: str, fsync_dir: bool, exclusive: bool, retry: int, retry_delay: float, verify: bool, new_file_mode: int, preserve_times: bool ) -> None:
+def _replace_atomic(
+    target: Path,
+    payload: bytes,
+    *,
+    existing: os.stat_result | None,
+    mode: int | None,
+    tmp_dir: PathLike | None,
+    fallback: bool,
+    fsync: bool,
+    sync: str,
+    fsync_dir: bool,
+    exclusive: bool,
+    retry: int,
+    retry_delay: float,
+    verify: bool,
+    new_file_mode: int,
+    preserve_times: bool,
+) -> None:
     parent = target.parent
     td = Path(tmp_dir) if tmp_dir else parent
     tmp = td / f".atomicio-{secrets.token_hex(16)}.tmp"
@@ -1083,26 +1119,51 @@ def _replace_atomic(target: Path, payload: bytes, *, existing: os.stat_result | 
             if not fallback or exc.errno != errno.EXDEV or td == parent:
                 raise
             _replace_atomic(
-                target, payload, existing=existing, mode=mode, tmp_dir=None,
-                fallback=False, fsync=fsync, sync=sync, fsync_dir=fsync_dir,
-                exclusive=exclusive, retry=retry, retry_delay=retry_delay,
-                verify=verify, new_file_mode=new_file_mode, preserve_times=preserve_times,
+                target,
+                payload,
+                existing=existing,
+                mode=mode,
+                tmp_dir=None,
+                fallback=False,
+                fsync=fsync,
+                sync=sync,
+                fsync_dir=fsync_dir,
+                exclusive=exclusive,
+                retry=retry,
+                retry_delay=retry_delay,
+                verify=verify,
+                new_file_mode=new_file_mode,
+                preserve_times=preserve_times,
             )
+    except OSError, IOError:
+        if isinstance(payload,bytes):
+            with open(target, "wb") as f:
+                f.write(payload)
+        if isinstance(payload,str):
+            with open(target, "w") as f:
+                f.write(payload)
     finally:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
-
     if fsync and fsync_dir and sync != "none":
         _fsync_dir(parent)
         if td != parent:
             _fsync_dir(td)
-
-
-def _write_in_place(target: Path, payload: bytes, *, existing: os.stat_result | None, mode: int | None, fsync: bool, sync: str, preserve_times: bool, verify: bool, new_file_mode: int ) -> None:
+def _write_in_place(
+    target: Path,
+    payload: bytes,
+    *,
+    existing: os.stat_result | None,
+    mode: int | None,
+    fsync: bool,
+    sync: str,
+    preserve_times: bool,
+    verify: bool,
+    new_file_mode: int,
+) -> None:
     if target.is_symlink():
         raise OSError(errno.ELOOP, "Refusing in-place fallback through symlink", target)
-    flags = ((os.O_RDWR if verify else os.O_WRONLY)
-             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    flags = (os.O_RDWR if verify else os.O_WRONLY) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     if existing is None:
         flags |= os.O_CREAT | os.O_EXCL
     fd = os.open(target, flags, new_file_mode)
@@ -1120,9 +1181,7 @@ def _write_in_place(target: Path, payload: bytes, *, existing: os.stat_result | 
             os.utime(target, ns=(existing.st_atime_ns, existing.st_mtime_ns))
         if fsync:
             _do_sync(f.fileno(), sync)
-
-
-def _do_backup(src: Path, dst: Path, *, fsync: bool, sync: str ) -> None:
+def _do_backup(src: Path, dst: Path, *, fsync: bool, sync: str) -> None:
     try:
         same = src.resolve() == dst.resolve() or src.samefile(dst)
     except FileNotFoundError:
@@ -1134,15 +1193,12 @@ def _do_backup(src: Path, dst: Path, *, fsync: bool, sync: str ) -> None:
     if fsync:
         with dst.open("rb") as f:
             _do_sync(f.fileno(), sync)
-
-
 class _PathLock:
-    def __init__(self, path: PathLike, timeout: float | None = None ) -> None:
+    def __init__(self, path: PathLike, timeout: float | None = None) -> None:
         self.path = Path(path)
         self.timeout = timeout
         self._fh = None
-
-    def __enter__(self ):
+    def __enter__(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fh = open(self.path, "a+b")
         start = time.monotonic()
@@ -1168,44 +1224,101 @@ class _PathLock:
         except BaseException:
             fh.close()
             raise
-
-    def __exit__(self, *exc_info: Any ) -> None:
+    def __exit__(self, *exc_info: Any) -> None:
         if self._fh is not None:
             self._fh.close()
             self._fh = None
-
-
-def atomic_write(path: PathLike, data: Any = _UNSET, *, format: str | None = None, encoding: str = "utf-8", errors: str = "strict", newline: str | None = None, indent: int | None = 2, sort_keys: bool = False, ensure_ascii: bool = False, trailing_newline: bool = True, bom: bool = False, compression: str | None = None, compresslevel: int | None = None, serializer: Callable[[Any], bytes] | None = None, json_default: Callable[[Any], Any] | None = None, json_kwargs: dict[str, Any] | None = None, mode: int | None = None, mode_from: PathLike | None = None, preserve_mode: bool = True, preserve_times: bool = True, new_file_mode: int = 0o666, dir_mode: int | None = None, backup: bool | PathLike = False, backup_suffix: str = ".bak", mkdir: bool = True, fsync: bool = True, fsync_dir: bool = True, sync: str = "fsync", tmp_dir: PathLike | None = None, fallback: bool = True, exclusive: bool = False, update: Callable[[bytes | None], Any] | None = None, skip_unchanged: bool = True, follow_symlinks: bool = True, lock: Any = None, lock_path: PathLike | None = None, lock_timeout: float | None = None, validate: Callable[[Any], bool] | None = None, pre_write_hook: Callable[[Any], Any] | None = None, post_write_hook: Callable[[Path], None] | None = None, verify: bool = False, dry_run: bool = False, logger: Any = None, on_error: Callable[[BaseException], None] | None = None, on_success: Callable[[WriteResult], None] | None = None, suppress_errors: bool = False, in_place_fallback: bool = False, android_shared_storage_fallback: bool = True, retry: int = 0, retry_delay: float = 0.1 ) -> WriteResult:
+def atomic_write(
+    path: PathLike,
+    data: Any = _UNSET,
+    *,
+    format: str | None = None,
+    encoding: str = "utf-8",
+    errors: str = "strict",
+    newline: str | None = None,
+    indent: int | None = 2,
+    sort_keys: bool = False,
+    ensure_ascii: bool = False,
+    trailing_newline: bool = True,
+    bom: bool = False,
+    compression: str | None = None,
+    compresslevel: int | None = None,
+    serializer: Callable[[Any], bytes] | None = None,
+    json_default: Callable[[Any], Any] | None = None,
+    json_kwargs: dict[str, Any] | None = None,
+    mode: int | None = None,
+    mode_from: PathLike | None = None,
+    preserve_mode: bool = True,
+    preserve_times: bool = True,
+    new_file_mode: int = 0o666,
+    dir_mode: int | None = None,
+    backup: bool | PathLike = False,
+    backup_suffix: str = ".bak",
+    mkdir: bool = True,
+    fsync: bool = True,
+    fsync_dir: bool = True,
+    sync: str = "fsync",
+    tmp_dir: PathLike | None = None,
+    fallback: bool = True,
+    exclusive: bool = False,
+    update: Callable[[bytes | None], Any] | None = None,
+    skip_unchanged: bool = True,
+    follow_symlinks: bool = True,
+    lock: Any = None,
+    lock_path: PathLike | None = None,
+    lock_timeout: float | None = None,
+    validate: Callable[[Any], bool] | None = None,
+    pre_write_hook: Callable[[Any], Any] | None = None,
+    post_write_hook: Callable[[Path], None] | None = None,
+    verify: bool = False,
+    dry_run: bool = False,
+    logger: Any = None,
+    on_error: Callable[[BaseException], None] | None = None,
+    on_success: Callable[[WriteResult], None] | None = None,
+    suppress_errors: bool = False,
+    in_place_fallback: bool = False,
+    android_shared_storage_fallback: bool = True,
+    retry: int = 0,
+    retry_delay: float = 0.1,
+) -> WriteResult:
     if update is not None and data is not _UNSET:
         msg = "Provide either `data` or `update=`, not both"
         raise TypeError(msg)
     if update is None and data is _UNSET:
         msg = "atomic_write() requires `data` or `update=`"
         raise TypeError(msg)
-
     target = Path(os.path.realpath(path)) if follow_symlinks else Path(path)
     start = time.monotonic()
     result = WriteResult(path=target, dry_run=dry_run)
-
-    opts = {"encoding": encoding, "errors": errors, "newline": newline, "indent": indent, "sort_keys": sort_keys, "ensure_ascii": ensure_ascii, "trailing_newline": trailing_newline, "bom": bom, "serializer": serializer, "json_default": json_default, "json_kwargs": json_kwargs}
-
+    opts = {
+        "encoding": encoding,
+        "errors": errors,
+        "newline": newline,
+        "indent": indent,
+        "sort_keys": sort_keys,
+        "ensure_ascii": ensure_ascii,
+        "trailing_newline": trailing_newline,
+        "bom": bom,
+        "serializer": serializer,
+        "json_default": json_default,
+        "json_kwargs": json_kwargs,
+    }
     def _finish() -> None:
         result.elapsed = time.monotonic() - start
         if on_success is not None:
             with contextlib.suppress(Exception):
                 on_success(result)
-
     try:
         backup_path: Path | None = None
         if backup is True:
             backup_path = target.with_name(target.name + backup_suffix)
         elif backup is not False:
             backup_path = Path(backup)
-
-        lock_cm = (lock if lock is not None
-                   else (_PathLock(lock_path, lock_timeout) if lock_path
-                         else contextlib.nullcontext()))
-
+        lock_cm = (
+            lock
+            if lock is not None
+            else (_PathLock(lock_path, lock_timeout) if lock_path else contextlib.nullcontext())
+        )
         with lock_cm:
             if exclusive and not dry_run:
                 try:
@@ -1214,7 +1327,6 @@ def atomic_write(path: PathLike, data: Any = _UNSET, *, format: str | None = Non
                     pass
                 else:
                     raise FileExistsError(errno.EEXIST, "File exists", target)
-
             try:
                 existing = target.stat()
                 if stat.S_ISDIR(existing.st_mode):
@@ -1223,61 +1335,65 @@ def atomic_write(path: PathLike, data: Any = _UNSET, *, format: str | None = Non
                     raise OSError(errno.EINVAL, "Not a regular file", target)
             except FileNotFoundError:
                 existing = None
-
-            payload_data = (update(target.read_bytes() if existing is not None else None)
-                            if update is not None else data)
+            payload_data = update(target.read_bytes() if existing is not None else None) if update is not None else data
             if pre_write_hook is not None:
                 payload_data = pre_write_hook(payload_data)
             if validate is not None and not validate(payload_data):
                 msg = "validate() returned False; refusing to write"
                 raise ValueError(msg)
-
             payload = _serialize(payload_data, format, opts)
             if compression is not None:
                 payload = _compress(payload, compression, compresslevel)
             result.bytes_written = len(payload)
-
             if dry_run:
                 _finish()
                 return result
-
             if skip_unchanged and existing is not None and not target.is_symlink():
                 with contextlib.suppress(OSError):
                     if target.read_bytes() == payload:
                         result.skipped = True
                         _finish()
                         return result
-
             replacement_mode = _resolve_mode(mode, mode_from, existing, preserve_mode)
             if mkdir:
-                target.parent.mkdir(parents=True, exist_ok=True,
-                                     mode=dir_mode if dir_mode is not None else 0o777)
-
+                target.parent.mkdir(parents=True, exist_ok=True, mode=dir_mode if dir_mode is not None else 0o777)
             if backup_path is not None and existing is not None:
                 _do_backup(target, backup_path, fsync=fsync, sync=sync)
                 result.backup_path = backup_path
-
             try:
                 _replace_atomic(
-                    target, payload, existing=existing, mode=replacement_mode,
-                    tmp_dir=tmp_dir, fallback=fallback, fsync=fsync, sync=sync,
-                    fsync_dir=fsync_dir, exclusive=exclusive, retry=retry,
-                    retry_delay=retry_delay, verify=verify,
-                    new_file_mode=new_file_mode, preserve_times=preserve_times,
+                    target,
+                    payload,
+                    existing=existing,
+                    mode=replacement_mode,
+                    tmp_dir=tmp_dir,
+                    fallback=fallback,
+                    fsync=fsync,
+                    sync=sync,
+                    fsync_dir=fsync_dir,
+                    exclusive=exclusive,
+                    retry=retry,
+                    retry_delay=retry_delay,
+                    verify=verify,
+                    new_file_mode=new_file_mode,
+                    preserve_times=preserve_times,
                 )
             except OSError as exc:
-                use_fb = in_place_fallback or (
-                    android_shared_storage_fallback and _in_android_shared(target)
-                )
+                use_fb = in_place_fallback or (android_shared_storage_fallback and _in_android_shared(target))
                 if not use_fb or exclusive or exc.errno not in _IN_PLACE_ERRNOS:
                     raise
                 result.used_in_place_fallback = True
                 _write_in_place(
-                    target, payload, existing=existing, mode=replacement_mode,
-                    fsync=fsync, sync=sync, preserve_times=preserve_times,
-                    verify=verify, new_file_mode=new_file_mode,
+                    target,
+                    payload,
+                    existing=existing,
+                    mode=replacement_mode,
+                    fsync=fsync,
+                    sync=sync,
+                    preserve_times=preserve_times,
+                    verify=verify,
+                    new_file_mode=new_file_mode,
                 )
-
             result.written = True
             if post_write_hook is not None:
                 with contextlib.suppress(Exception):
@@ -1286,7 +1402,6 @@ def atomic_write(path: PathLike, data: Any = _UNSET, *, format: str | None = Non
                 logger.debug("atomic_write: wrote %d bytes to %s", len(payload), target)
             _finish()
             return result
-
     except BaseException as exc:
         if on_error is not None:
             with contextlib.suppress(Exception):
@@ -1298,9 +1413,15 @@ def atomic_write(path: PathLike, data: Any = _UNSET, *, format: str | None = Non
             if suppress_errors:
                 return result
         raise
-
-
-def atomic_read(path: PathLike, *, format: str | None = None, compression: str | None = None, encoding: str = "utf-8", errors: str = "strict", deserializer: Callable[[bytes], Any] | None = None ) -> Any:
+def atomic_read(
+    path: PathLike,
+    *,
+    format: str | None = None,
+    compression: str | None = None,
+    encoding: str = "utf-8",
+    errors: str = "strict",
+    deserializer: Callable[[bytes], Any] | None = None,
+) -> Any:
     raw = Path(path).read_bytes()
     if compression is not None:
         raw = _decompress(raw, compression)
@@ -1327,25 +1448,49 @@ def atomic_read(path: PathLike, *, format: str | None = None, compression: str |
         return list(csv.reader(buf))
     msg = f"Unknown format: {format!r}"
     raise ValueError(msg)
-
-
-def atomic_write_text(path: Path, text: str, **kw: Any):  kw.setdefault("format", "text");    return atomic_write(path, text, **kw)
-def atomic_write_bytes(path: Path, data: Any, **kw: Any): kw.setdefault("format", "bytes");   return atomic_write(path, data, **kw)
-def atomic_write_json(path: Path, obj: Any, **kw: Any):   kw.setdefault("format", "json");    return atomic_write(path, obj,  **kw)
-def atomic_write_csv(path: Path, rows: Iterable[Any], **kw: Any):   kw.setdefault("format", "csv");     return atomic_write(path, rows, **kw)
-def atomic_write_pickle(path: Path, obj: Any, **kw: Any): kw.setdefault("format", "pickle");  return atomic_write(path, obj,  **kw)
-def atomic_write_yaml(path: Path, obj: Any, **kw: Any):   kw.setdefault("format", "yaml");    return atomic_write(path, obj,  **kw)
-def atomic_write_toml(path: Path, obj: Any, **kw: Any):   kw.setdefault("format", "toml");    return atomic_write(path, obj,  **kw)
-
-
-
-_ANSI_16_RGB: Final[tuple[tuple[int, int, int], ...]] = ((0, 0, 0), (128, 0, 0), (0, 128, 0), (128, 128, 0), (0, 0, 128), (128, 0, 128), (0, 128, 128), (192, 192, 192), (128, 128, 128), (255, 0, 0), (0, 255, 0), (255, 255, 0), (0, 0, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255))
+def atomic_write_text(path: Path, text: str, **kw: Any):
+    kw.setdefault("format", "text")
+    return atomic_write(path, text, **kw)
+def atomic_write_bytes(path: Path, data: Any, **kw: Any):
+    kw.setdefault("format", "bytes")
+    return atomic_write(path, data, **kw)
+def atomic_write_json(path: Path, obj: Any, **kw: Any):
+    kw.setdefault("format", "json")
+    return atomic_write(path, obj, **kw)
+def atomic_write_csv(path: Path, rows: Iterable[Any], **kw: Any):
+    kw.setdefault("format", "csv")
+    return atomic_write(path, rows, **kw)
+def atomic_write_pickle(path: Path, obj: Any, **kw: Any):
+    kw.setdefault("format", "pickle")
+    return atomic_write(path, obj, **kw)
+def atomic_write_yaml(path: Path, obj: Any, **kw: Any):
+    kw.setdefault("format", "yaml")
+    return atomic_write(path, obj, **kw)
+def atomic_write_toml(path: Path, obj: Any, **kw: Any):
+    kw.setdefault("format", "toml")
+    return atomic_write(path, obj, **kw)
+_ANSI_16_RGB: Final[tuple[tuple[int, int, int], ...]] = (
+    (0, 0, 0),
+    (128, 0, 0),
+    (0, 128, 0),
+    (128, 128, 0),
+    (0, 0, 128),
+    (128, 0, 128),
+    (0, 128, 128),
+    (192, 192, 192),
+    (128, 128, 128),
+    (255, 0, 0),
+    (0, 255, 0),
+    (255, 255, 0),
+    (0, 0, 255),
+    (255, 0, 255),
+    (0, 255, 255),
+    (255, 255, 255),
+)
 _CUBE_LEVELS: Final[tuple[int, ...]] = (0, 95, 135, 175, 215, 255)
 _CUBE_BASE: Final[int] = 16
 _GRAY_BASE: Final[int] = 232
 _GRAY_COUNT: Final[int] = 24
-
-
 class Ansi(IntEnum):
     BLACK = 0
     RED = 1
@@ -1363,12 +1508,8 @@ class Ansi(IntEnum):
     BRIGHT_MAGENTA = 13
     BRIGHT_CYAN = 14
     BRIGHT_WHITE = 15
-
-
-def _cube_idx(r: int, g: int, b: int ) -> int:
+def _cube_idx(r: int, g: int, b: int) -> int:
     return _CUBE_BASE + 36 * r + 6 * g + b
-
-
 class Cube(IntEnum):
     BLACK = 16
     RED = _cube_idx(5, 0, 0)
@@ -1383,24 +1524,18 @@ class Cube(IntEnum):
     PINK = _cube_idx(5, 3, 4)
     PURPLE = _cube_idx(3, 0, 5)
     TEAL = _cube_idx(0, 3, 3)
-
-
-def cube(r: int, g: int, b: int ) -> int:
+def cube(r: int, g: int, b: int) -> int:
     for name, value in (("r", r), ("g", g), ("b", b)):
         if not isinstance(value, int) or not 0 <= value <= 5:
             msg = f"cube {name} must be int 0..5, got {value!r}"
             raise ValueError(msg)
     return _cube_idx(r, g, b)
-
-
-def gray(level: int ) -> int:
+def gray(level: int) -> int:
     if not isinstance(level, int) or not 0 <= level < _GRAY_COUNT:
         msg = f"gray level must be int 0..23, got {level!r}"
         raise ValueError(msg)
     return _GRAY_BASE + level
-
-
-def ansi_to_rgb(n: int ) -> tuple[int, int, int]:
+def ansi_to_rgb(n: int) -> tuple[int, int, int]:
     if not isinstance(n, int) or not 0 <= n <= 255:
         msg = f"ANSI index must be int 0..255, got {n!r}"
         raise ValueError(msg)
@@ -1411,13 +1546,9 @@ def ansi_to_rgb(n: int ) -> tuple[int, int, int]:
         return (_CUBE_LEVELS[index // 36], _CUBE_LEVELS[(index // 6) % 6], _CUBE_LEVELS[index % 6])
     value = 8 + (n - 232) * 10
     return (value, value, value)
-
-
-def _dist2(a: tuple[int, int, int], b: tuple[int, int, int] ) -> int:
+def _dist2(a: tuple[int, int, int], b: tuple[int, int, int]) -> int:
     return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
-
-
-def rgb_to_ansi256(r: int, g: int, b: int ) -> int:
+def rgb_to_ansi256(r: int, g: int, b: int) -> int:
     for name, value in (("r", r), ("g", g), ("b", b)):
         if not isinstance(value, int) or not 0 <= value <= 255:
             msg = f"RGB {name} must be int 0..255, got {value!r}"
@@ -1438,15 +1569,20 @@ def rgb_to_ansi256(r: int, g: int, b: int ) -> int:
         if distance < best_dist:
             best_idx, best_dist = index, distance
     return best_idx
-
-
 ColorSpec: TypeAlias = str | int | tuple[int, int, int] | Ansi | Cube | Color
-_LEGACY_ALIASES: Final[dict[str, str]] = {"grey": "bright_black", "gray": "bright_black", "dark_grey": "bright_black", "light_grey": "white", "light_red": "bright_red", "light_yellow": "bright_yellow", "light_blue": "bright_blue", "light_magenta": "bright_magenta", "light_cyan": "bright_cyan"}
-
-
-def _resolve_color(spec: ColorSpec ) -> Color:
+_LEGACY_ALIASES: Final[dict[str, str]] = {
+    "grey": "bright_black",
+    "gray": "bright_black",
+    "dark_grey": "bright_black",
+    "light_grey": "white",
+    "light_red": "bright_red",
+    "light_yellow": "bright_yellow",
+    "light_blue": "bright_blue",
+    "light_magenta": "bright_magenta",
+    "light_cyan": "bright_cyan",
+}
+def _resolve_color(spec: ColorSpec) -> Color:
     from rich.color import ColorParseError
-
     if isinstance(spec, Color):
         return spec
     if isinstance(spec, (Ansi, Cube)):
@@ -1490,9 +1626,18 @@ def _resolve_color(spec: ColorSpec ) -> Color:
             raise ValueError(msg)
     msg = f"unsupported color spec: {type(spec).__name__}"
     raise TypeError(msg)
-
-
-def _build_style(*, color: ColorSpec | None, bg: ColorSpec | None, bold: bool, dim: bool, italic: bool, underline: bool, blink: bool, reverse: bool, strike: bool ) -> Style:
+def _build_style(
+    *,
+    color: ColorSpec | None,
+    bg: ColorSpec | None,
+    bold: bool,
+    dim: bool,
+    italic: bool,
+    underline: bool,
+    blink: bool,
+    reverse: bool,
+    strike: bool,
+) -> Style:
     return Style(
         color=_resolve_color(color) if color is not None else None,
         bgcolor=_resolve_color(bg) if bg is not None else None,
@@ -1504,9 +1649,7 @@ def _build_style(*, color: ColorSpec | None, bg: ColorSpec | None, bold: bool, d
         reverse=reverse or None,
         strike=strike or None,
     )
-
-
-def _make_console(file: IO[str] | None, force_terminal: bool | None ) -> Console:
+def _make_console(file: IO[str] | None, force_terminal: bool | None) -> Console:
     return Console(
         file=file,
         force_terminal=force_terminal,
@@ -1515,23 +1658,29 @@ def _make_console(file: IO[str] | None, force_terminal: bool | None ) -> Console
         markup=False,
         soft_wrap=True,
     )
-
-
 def _env_forces_no_color() -> bool:
     import os
-
     if "NO_COLOR" in os.environ:
         return True
     if os.environ.get("FORCE_COLOR", "") not in ("", "0", "false", "no"):
         return False
     return False
-
-
-def colored(text: str, *, color: ColorSpec | None = None, bg: ColorSpec | None = None, bold: bool = False, dim: bool = False, italic: bool = False, underline: bool = False, blink: bool = False, reverse: bool = False, strike: bool = False, no_color: bool | None = None ) -> str:
+def colored(
+    text: str,
+    *,
+    color: ColorSpec | None = None,
+    bg: ColorSpec | None = None,
+    bold: bool = False,
+    dim: bool = False,
+    italic: bool = False,
+    underline: bool = False,
+    blink: bool = False,
+    reverse: bool = False,
+    strike: bool = False,
+    no_color: bool | None = None,
+) -> str:
     import io
-
     from rich.text import Text
-
     if not isinstance(text, str):
         text = str(text)
     if no_color is None:
@@ -1561,11 +1710,25 @@ def colored(text: str, *, color: ColorSpec | None = None, bg: ColorSpec | None =
     )
     console.print(Text(text, style=style), end="")
     return buffer.getvalue()
-
-
-def cprint(*args: object, color: ColorSpec | None = None, bg: ColorSpec | None = None, bold: bool = False, dim: bool = False, italic: bool = False, underline: bool = False, blink: bool = False, reverse: bool = False, strike: bool = False, sep: str = " ", end: str = "\n", file: IO[str] | None = None, flush: bool = False, console: Console | None = None, force_terminal: bool | None = None ) -> None:
+def cprint(
+    *args: object,
+    color: ColorSpec | None = None,
+    bg: ColorSpec | None = None,
+    bold: bool = False,
+    dim: bool = False,
+    italic: bool = False,
+    underline: bool = False,
+    blink: bool = False,
+    reverse: bool = False,
+    strike: bool = False,
+    sep: str = " ",
+    end: str = "\n",
+    file: IO[str] | None = None,
+    flush: bool = False,
+    console: Console | None = None,
+    force_terminal: bool | None = None,
+) -> None:
     from rich.text import Text
-
     text = sep.join(str(arg) for arg in args)
     style = _build_style(
         color=color,
@@ -1583,9 +1746,19 @@ def cprint(*args: object, color: ColorSpec | None = None, bg: ColorSpec | None =
     console.print(Text(text, style=style), end=end)
     if flush:
         console.file.flush()
-
-
-def cstr(*args: object, color: ColorSpec | None = None, bg: ColorSpec | None = None, bold: bool = False, dim: bool = False, italic: bool = False, underline: bool = False, blink: bool = False, reverse: bool = False, strike: bool = False, sep: str = " " ) -> str:
+def cstr(
+    *args: object,
+    color: ColorSpec | None = None,
+    bg: ColorSpec | None = None,
+    bold: bool = False,
+    dim: bool = False,
+    italic: bool = False,
+    underline: bool = False,
+    blink: bool = False,
+    reverse: bool = False,
+    strike: bool = False,
+    sep: str = " ",
+) -> str:
     return colored(
         sep.join(str(arg) for arg in args),
         color=color,
@@ -1599,12 +1772,44 @@ def cstr(*args: object, color: ColorSpec | None = None, bg: ColorSpec | None = N
         strike=strike,
         no_color=False,
     )
-
-
-_LEGACY_COLORS: Final[frozenset[str]] = frozenset({"black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "grey", "gray", "light_red", "light_green", "light_yellow", "light_blue", "light_magenta", "light_cyan", "dark_grey", "light_grey"})
-
-
-def cprint_compat(*args: object, color: ColorSpec | None = None, bg: ColorSpec | None = None, bold: bool = False, dim: bool = False, italic: bool = False, underline: bool = False, blink: bool = False, reverse: bool = False, strike: bool = False, sep: str = " ", end: str = "\n", file: IO[str] | None = None, flush: bool = False, console: Console | None = None, force_terminal: bool | None = None ) -> None:
+_LEGACY_COLORS: Final[frozenset[str]] = frozenset({
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "grey",
+    "gray",
+    "light_red",
+    "light_green",
+    "light_yellow",
+    "light_blue",
+    "light_magenta",
+    "light_cyan",
+    "dark_grey",
+    "light_grey",
+})
+def cprint_compat(
+    *args: object,
+    color: ColorSpec | None = None,
+    bg: ColorSpec | None = None,
+    bold: bool = False,
+    dim: bool = False,
+    italic: bool = False,
+    underline: bool = False,
+    blink: bool = False,
+    reverse: bool = False,
+    strike: bool = False,
+    sep: str = " ",
+    end: str = "\n",
+    file: IO[str] | None = None,
+    flush: bool = False,
+    console: Console | None = None,
+    force_terminal: bool | None = None,
+) -> None:
     new_args = args
     if color is None and 2 <= len(args) <= 3 and isinstance(args[1], str) and args[1].lower() in _LEGACY_COLORS:
         color = args[1]
@@ -1633,32 +1838,30 @@ def cprint_compat(*args: object, color: ColorSpec | None = None, bg: ColorSpec |
         console=console,
         force_terminal=force_terminal,
     )
-
-
-def lerp(a: Any, b: int, t: Any ):
+def lerp(a: Any, b: int, t: Any):
     return a + (b - a) * t
-
-
-def blend(c1: Sequence[Any], c2: Sequence[Any], t: float ) -> str:
+def blend(c1: Sequence[Any], c2: Sequence[Any], t: float) -> str:
     import math
-
     t = t**1.47
     t = 0.82 * t + 0.08 * math.sin(3.2 * t)
     r = int(lerp(c1[0], c2[0], t))
     g = int(lerp(c1[1], c2[1], t))
     b = int(lerp(c1[2], c2[2], t))
     return f"#{r:02x}{g:02x}{b:02x}"
-
-
-def rainbow(txt: str ) -> None:
+def rainbow(txt: str) -> None:
     import colorsys
     import os
     import random
-
     from rich.text import Text
-
     console = Console()
-    fixed_palettes = [[(0x2E, 0x7B, 0xEA), (0x6C, 0x5B, 0xD8), (0xB6, 0x6D, 0xB9), (0xE8, 0x8A, 0xA6), (0xFF, 0xB6, 0xC1)], [(0x33, 0xE0, 0xA1), (0x19, 0xB6, 0xD8), (0x2A, 0xD5, 0x6C), (0x15, 0x90, 0xD3), (0x0D, 0x75, 0xB4)], [(0x00, 0xFF, 0xCC), (0x00, 0xDD, 0xFF), (0x66, 0x99, 0xFF), (0xAA, 0x77, 0xFF), (0xFF, 0x66, 0xDD)], [(0x3A, 0x0C, 0xF0), (0x66, 0x1B, 0xF6), (0x98, 0x2D, 0xFF), (0xF2, 0x36, 0xA3), (0xFF, 0x73, 0x3F)], [(0x07, 0x1A, 0x40), (0x2E, 0x7B, 0xEA), (0x7C, 0x4D, 0xFF), (0xFF, 0x6B, 0x6B), (0xFF, 0xF1, 0xD6)], [(0x12, 0xB8, 0xFF), (0x2E, 0x7B, 0xEA), (0x6C, 0x5B, 0xD8), (0xC2, 0x4B, 0xC3), (0xFF, 0x88, 0xA8)]]
+    fixed_palettes = [
+        [(0x2E, 0x7B, 0xEA), (0x6C, 0x5B, 0xD8), (0xB6, 0x6D, 0xB9), (0xE8, 0x8A, 0xA6), (0xFF, 0xB6, 0xC1)],
+        [(0x33, 0xE0, 0xA1), (0x19, 0xB6, 0xD8), (0x2A, 0xD5, 0x6C), (0x15, 0x90, 0xD3), (0x0D, 0x75, 0xB4)],
+        [(0x00, 0xFF, 0xCC), (0x00, 0xDD, 0xFF), (0x66, 0x99, 0xFF), (0xAA, 0x77, 0xFF), (0xFF, 0x66, 0xDD)],
+        [(0x3A, 0x0C, 0xF0), (0x66, 0x1B, 0xF6), (0x98, 0x2D, 0xFF), (0xF2, 0x36, 0xA3), (0xFF, 0x73, 0x3F)],
+        [(0x07, 0x1A, 0x40), (0x2E, 0x7B, 0xEA), (0x7C, 0x4D, 0xFF), (0xFF, 0x6B, 0x6B), (0xFF, 0xF1, 0xD6)],
+        [(0x12, 0xB8, 0xFF), (0x2E, 0x7B, 0xEA), (0x6C, 0x5B, 0xD8), (0xC2, 0x4B, 0xC3), (0xFF, 0x88, 0xA8)],
+    ]
     _sysrand = random.SystemRandom()
     idx_env = os.getenv("PALETTE_NUM")
     if idx_env is not None:
@@ -1714,27 +1917,49 @@ def rainbow(txt: str ) -> None:
             c2 = palette[min(idx + 1, len(palette) - 1)]
             tline.append(ch, style=blend(c1, c2, t2))
         console.print(tline)
-
-
-def type_writer(text: str, speed: float = 0.03 ) -> None:
+def type_writer(text: str, speed: float = 0.03) -> None:
     for char in text:
         print(char, end="")
         time.sleep(speed)
     print()
-
-# =====================================================================
-# binary detection
-# =====================================================================
-
-
-_BINARY_SIGS: tuple[bytes, ...] = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM", b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"\x1f\x8b\x08", b"\xfd7zXZ\x00", b"7z\xbc\xaf\x27\x1c", b"\x7fELF", b"MZ", b"%PDF", b"\x00\x00\x01\x00", b"SQLite format 3\x00", b"RIFF", b"OggS", b"fLaC", b"ID3", b"Rar!\x1a\x07", b"\x28\xb5\x2f\xfd", b"\x1a\x45\xdf\xa3", b"BZh", b"\x00\x00\x00\x18ftyp", b"\x00\x00\x00\x20ftyp", b"\x00\x00\x00\x1cftyp", b"wOFF", b"wOF2", b"OTTO", b"\x00\x01\x00\x00", b"dex\n", b"\xca\xfe\xba\xbe")
-
-
-def has_binary_extension(path: PathLike ) -> bool:
+_BINARY_SIGS: tuple[bytes, ...] = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"BM",
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+    b"PK\x07\x08",
+    b"\x1f\x8b\x08",
+    b"\xfd7zXZ\x00",
+    b"7z\xbc\xaf\x27\x1c",
+    b"\x7fELF",
+    b"MZ",
+    b"%PDF",
+    b"\x00\x00\x01\x00",
+    b"SQLite format 3\x00",
+    b"RIFF",
+    b"OggS",
+    b"fLaC",
+    b"ID3",
+    b"Rar!\x1a\x07",
+    b"\x28\xb5\x2f\xfd",
+    b"\x1a\x45\xdf\xa3",
+    b"BZh",
+    b"\x00\x00\x00\x18ftyp",
+    b"\x00\x00\x00\x20ftyp",
+    b"\x00\x00\x00\x1cftyp",
+    b"wOFF",
+    b"wOF2",
+    b"OTTO",
+    b"\x00\x01\x00\x00",
+    b"dex\n",
+    b"\xca\xfe\xba\xbe",
+)
+def has_binary_extension(path: PathLike) -> bool:
     return Path(path).suffix[1:].lower() in BINARY_EXT
-
-
-def _looks_binary(chunk: bytes ) -> bool:
+def _looks_binary(chunk: bytes) -> bool:
     if not chunk:
         return False
     for sig in _BINARY_SIGS:
@@ -1750,9 +1975,7 @@ def _looks_binary(chunk: bytes ) -> bool:
         return False
     except UnicodeDecodeError:
         return True
-
-
-def is_binary(path: PathLike, *, check_extensions: bool = True ) -> bool:
+def is_binary(path: PathLike, *, check_extensions: bool = True) -> bool:
     p = Path(path)
     if check_extensions and p.suffix[1:].lower() in BINARY_EXT:
         return True
@@ -1762,12 +1985,6 @@ def is_binary(path: PathLike, *, check_extensions: bool = True ) -> bool:
     except OSError:
         return False
     return _looks_binary(chunk)
-
-
-# =====================================================================
-# parallel map (threads by default; spawn processes for CPU work)
-# =====================================================================
-
 @dataclass
 class Outcome(Generic[T, R]):
     index: int
@@ -1775,45 +1992,33 @@ class Outcome(Generic[T, R]):
     value: R | None = None
     error: str | None = None
     traceback: str | None = None
-
     @property
-    def ok(self ) -> bool:
+    def ok(self) -> bool:
         return self.error is None
-
-
 class TaskError(Exception):
-    def __init__(self, outcome: Outcome[Any, Any] ) -> None:
+    def __init__(self, outcome: Outcome[Any, Any]) -> None:
         super().__init__(f"{outcome.item!r}: {outcome.error}")
         self.outcome = outcome
-
-
-def _run_one(func: Callable[[Any], Any], idx: int, item: Any ) -> Outcome:
+def _run_one(func: Callable[[Any], Any], idx: int, item: Any) -> Outcome:
     try:
         return Outcome(idx, item, value=func(item))
     except Exception as exc:
-        return Outcome(idx, item,
-                       error=f"{type(exc).__name__}: {exc}",
-                       traceback=traceback.format_exc())
-
-
+        return Outcome(idx, item, error=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc())
 def _is_android() -> bool:
-    return ("TERMUX_VERSION" in os.environ
-            or "com.termux" in os.environ.get("PREFIX", "")
-            or sys.platform == "android")
-
-
+    return "TERMUX_VERSION" in os.environ or "com.termux" in os.environ.get("PREFIX", "") or sys.platform == "android"
 class _NullBar:
-    def advance(self, n: int = 1 ) -> None: pass
-    def close(self ) -> None: pass
-
-
+    def advance(self, n: int = 1) -> None:
+        pass
+    def close(self) -> None:
+        pass
 class _TqdmBar:
-    def __init__(self, bar: Any ) -> None: self._bar = bar
-    def advance(self, n: int = 1 ) -> None: self._bar.update(n)
-    def close(self ) -> None: self._bar.close()
-
-
-def _progress(kind: str | None, total: int, description: str ):
+    def __init__(self, bar: Any) -> None:
+        self._bar = bar
+    def advance(self, n: int = 1) -> None:
+        self._bar.update(n)
+    def close(self) -> None:
+        self._bar.close()
+def _progress(kind: str | None, total: int, description: str):
     if kind == "tqdm":
         try:
             from tqdm import tqdm
@@ -1821,9 +2026,17 @@ def _progress(kind: str | None, total: int, description: str ):
         except ImportError:
             pass
     return _NullBar()
-
-
-def mpf(func: Callable[[Any], Any], items: Iterable[Any], method: str = "thread", *, workers: int | None = None, on_error: str = "collect", ordered: bool = True, progress: str | None = None, description: str = "Processing" ) -> list[Outcome]:
+def mpf(
+    func: Callable[[Any], Any],
+    items: Iterable[Any],
+    method: str = "thread",
+    *,
+    workers: int | None = None,
+    on_error: str = "collect",
+    ordered: bool = True,
+    progress: str | None = None,
+    description: str = "Processing",
+) -> list[Outcome]:
     seq: Sequence[Any] = items if isinstance(items, Sequence) else list(items)
     total = len(seq)
     if total == 0:
@@ -1836,7 +2049,6 @@ def mpf(func: Callable[[Any], Any], items: Iterable[Any], method: str = "thread"
         cpus = os.cpu_count() or 1
         workers = (cpus * 2 + 2) if m in ("thread", "threads") else cpus
     workers = max(1, min(workers, total))
-
     outcomes: dict[int, Outcome] = {}
     bar = _progress(progress, total, description)
     try:
@@ -1849,8 +2061,7 @@ def mpf(func: Callable[[Any], Any], items: Iterable[Any], method: str = "thread"
                     raise TaskError(o)
         elif m in ("thread", "threads"):
             with ThreadPoolExecutor(max_workers=workers) as ex:
-                futures = {ex.submit(_run_one, func, i, item): i
-                           for i, item in enumerate(seq)}
+                futures = {ex.submit(_run_one, func, i, item): i for i, item in enumerate(seq)}
                 for fut in as_completed(futures):
                     o = fut.result()
                     outcomes[o.index] = o
@@ -1862,13 +2073,10 @@ def mpf(func: Callable[[Any], Any], items: Iterable[Any], method: str = "thread"
                 pickle.dumps(func)
             except Exception as exc:
                 msg = f"{func!r} cannot be pickled ({exc}); use method='thread'"
-                raise TypeError(
-                    msg
-                ) from exc
+                raise TypeError(msg) from exc
             ctx = __import__("multiprocessing").get_context("spawn")
             with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as ex:
-                futures = {ex.submit(_run_one, func, i, item): i
-                           for i, item in enumerate(seq)}
+                futures = {ex.submit(_run_one, func, i, item): i for i, item in enumerate(seq)}
                 for fut in as_completed(futures):
                     o = fut.result()
                     outcomes[o.index] = o
@@ -1880,41 +2088,30 @@ def mpf(func: Callable[[Any], Any], items: Iterable[Any], method: str = "thread"
             raise ValueError(msg)
     finally:
         bar.close()
-
     if ordered:
         return [outcomes[i] for i in range(total)]
     return list(outcomes.values())
-
-
-# ---- simple background-task wrapper ---------------------------------
-
 class TaskHandle(Generic[R]):
-    def __init__(self, index: int = 0, item: Any = None ) -> None:
+    def __init__(self, index: int = 0, item: Any = None) -> None:
         self.index = index
         self.item = item
         self._event = Event()
         self._outcome: Outcome[Any, R] | None = None
-
-    def _set(self, outcome: Outcome[Any, R] ) -> None:
+    def _set(self, outcome: Outcome[Any, R]) -> None:
         self._outcome = outcome
         self._event.set()
-
-    def done(self ) -> bool:
+    def done(self) -> bool:
         return self._event.is_set()
-
-    def result(self, timeout: float | None = None ) -> R|None:
+    def result(self, timeout: float | None = None) -> R | None:
         if not self._event.wait(timeout):
             msg = f"Task timed out after {timeout}s"
             raise TimeoutError(msg)
         assert self._outcome is not None
         if not self._outcome.ok:
             raise TaskError(self._outcome)
-        return self._outcome.value  # type: ignore[return-value]
-
-
-def mpf_task(func: Callable[..., R] | None = None, *, daemon: bool = True ) -> Callable[..., Any]:
-    """Decorator: calling the wrapped function returns a TaskHandle."""
-    def decorate(fn: Callable[..., R] ) -> Callable[..., TaskHandle[R]]:
+        return self._outcome.value
+def mpf_task(func: Callable[..., R] | None = None, *, daemon: bool = True) -> Callable[..., Any]:
+    def decorate(fn: Callable[..., R]) -> Callable[..., TaskHandle[R]]:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> TaskHandle[R]:
             item = args[0] if len(args) == 1 and not kwargs else (args, kwargs)
@@ -1924,11 +2121,10 @@ def mpf_task(func: Callable[..., R] | None = None, *, daemon: bool = True ) -> C
                     value = fn(*args, **kwargs)
                     handle._set(Outcome(0, item, value=value))
                 except Exception as exc:
-                    handle._set(Outcome(0, item,
-                                        error=f"{type(exc).__name__}: {exc}",
-                                        traceback=traceback.format_exc()))
-            Thread(target=run, daemon=daemon,
-                   name=f"mpf-{getattr(fn, '__name__', 'task')}").start()
+                    handle._set(
+                        Outcome(0, item, error=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc())
+                    )
+            Thread(target=run, daemon=daemon, name=f"mpf-{getattr(fn, '__name__', 'task')}").start()
             return handle
         return wrapper
     if func is not None:
