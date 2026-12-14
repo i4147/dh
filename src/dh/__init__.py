@@ -36,6 +36,7 @@ from typing import IO, Any, Callable, Final, Generic, Iterable, Literal, Sequenc
 from rich.color import Color
 from rich.console import Console
 from rich.style import Style
+
 T = TypeVar("T")
 R = TypeVar("R")
 PathLike = str | os.PathLike[str]
@@ -2130,3 +2131,36 @@ def mpf_task(func: Callable[..., R] | None = None, *, daemon: bool = True) -> Ca
     if func is not None:
         return decorate(func)
     return decorate
+
+
+
+class _StderrLogger:
+    _LEVELS = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}
+
+    def __init__(self) -> None:
+        self._threshold = 20
+
+    def remove(self) -> None:
+        return None
+
+    def add(self, sink: object, level: str = "INFO") -> int:
+        self._threshold = self._LEVELS.get(str(level).upper(), 20)
+        return 0
+
+    def _log(self, level: str, message: object) -> None:
+        if self._LEVELS[level] >= self._threshold:
+            sys.stderr.write(f"{level}: {message}\n")
+
+    def debug(self, message: object) -> None:
+        self._log("DEBUG", message)
+
+    def info(self, message: object) -> None:
+        self._log("INFO", message)
+
+    def warning(self, message: object) -> None:
+        self._log("WARNING", message)
+
+    def error(self, message: object) -> None:
+        self._log("ERROR", message)
+
+logger = _StderrLogger()
